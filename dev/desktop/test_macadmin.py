@@ -8,11 +8,12 @@ import subprocess
 from types import SimpleNamespace
 from unittest.mock import Mock,patch
 import pytest
-from desktopapp import macadmin,worker
+from desktopapp import worker
+from desktopapp.platforms import macos_authorization as macadmin
 from desktopapp.paths import write_json
 
 
-@pytest.mark.parametrize('action',['setup_all','direct_factory_reset','direct_verify','sound_install','connect'])
+@pytest.mark.parametrize('action',['firmware_trust_install','firmware_settings_install','usb_set_version','direct_verify','sound_install','connect'])
 def test_camera_actions_need_mac_authorization(action):
     with patch.object(macadmin.sys,'platform','darwin'),patch.object(macadmin.os,'geteuid',return_value=501,create=True):
         assert macadmin.required(action)
@@ -20,7 +21,7 @@ def test_camera_actions_need_mac_authorization(action):
         assert not macadmin.required(action)
 
 
-@pytest.mark.parametrize('action',['sound_import','compile_look','plugin_install','driver_scan'])
+@pytest.mark.parametrize('action',['sound_import','compile_look','plugin_install','driver_scan','setup_all','direct_factory_reset'])
 def test_offline_actions_do_not_request_privileges(action):
     with patch.object(macadmin.sys,'platform','darwin'),patch.object(macadmin.os,'geteuid',return_value=501,create=True):
         assert not macadmin.required(action)
@@ -59,7 +60,7 @@ def test_terminal_launcher_quoting_preserves_spaces_quotes_and_metacharacters(tm
 def make_request(tmp_path,monkeypatch):
     monkeypatch.setenv('A7C2_DESKTOP_DATA',str(tmp_path/'app'))
     request=tmp_path/'job/request.private.json'
-    write_json(request,dict(action='direct_factory_reset',arguments={},job_dir=str(request.parent)))
+    write_json(request,dict(action='firmware_settings_install',arguments={},job_dir=str(request.parent)))
     return request
 
 
@@ -88,7 +89,7 @@ def test_closed_terminal_or_wrong_password_never_starts_worker(tmp_path,monkeypa
     assert code==2
     assert state['error_type']=='MacAuthorizationCancelled'
     assert state['camera_io'] is False
-    assert '시작되지 않았' in state['error']
+    assert '시작되지 않았으므로' in state['error']
 
 
 def test_terminal_that_cannot_open_reports_not_started(tmp_path,monkeypatch):
@@ -125,7 +126,7 @@ def test_worker_that_ends_without_outcome_is_unknown_not_cancelled(tmp_path,monk
     with patch.object(macadmin,'alive',return_value=False):
         code,_,state=execute(request,terminal(request,'closed',status=running))
     assert code==2 and state['error_type']=='MacWorkerEnded'
-    assert 'camera_io' not in state and '결과를 알 수 없습니다' in state['error']
+    assert 'camera_io' not in state and '알 수 없습니다' in state['error']
 
 
 def test_dead_worker_without_terminal_exit_marker_cannot_wait_forever(tmp_path,monkeypatch):

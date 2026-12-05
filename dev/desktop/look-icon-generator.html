@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A7Look 아이콘 생성기</title>
+<style>
+:root{font-family:Inter,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo","Microsoft YaHei",sans-serif;color:#182334;background:#f2f5fa;font-size:14px;--blue:#1767dc;--line:#dfe5ee}*{box-sizing:border-box}body{margin:0}main{max-width:1060px;margin:42px auto;padding:0 24px}header{display:flex;align-items:center;gap:14px;margin-bottom:28px}.mark{background:var(--blue);color:white;font-weight:800;padding:12px;border-radius:13px;letter-spacing:-1px}h1{font-size:25px;margin:0 0 5px;letter-spacing:-.7px}p{margin:0;color:#667286;line-height:1.7}.badge{margin-left:auto;font-size:12px;color:#46647f;background:#e6edf6;padding:6px 10px;border-radius:20px}.workspace{display:grid;grid-template-columns:1fr 1fr;gap:20px}.panel{background:white;border:1px solid var(--line);border-radius:17px;padding:24px}.tabs{display:flex;gap:6px;padding:4px;background:#eff3f8;border-radius:10px;margin-bottom:24px}.tabs button{flex:1;border:0;background:transparent;padding:10px;border-radius:7px}.tabs button[aria-selected=true]{background:white;color:var(--blue);box-shadow:0 1px 4px #12274712}h2{font-size:15px;margin:0 0 17px}label{display:block;font-size:13px;font-weight:600;margin-bottom:8px}input[type=text],select{width:100%;padding:11px 12px;border:1px solid #cbd5e2;border-radius:9px;font:inherit;background:white}input[type=text]{font-size:23px;letter-spacing:2px}input[type=file]{max-width:100%;font:inherit;font-size:12px}button{font:inherit;cursor:pointer;border:1px solid #cdd7e4;padding:10px 14px;border-radius:9px;background:white;color:#24334a}button:hover{border-color:var(--blue);color:var(--blue)}button.primary{background:var(--blue);color:white;border-color:var(--blue)}button:disabled{opacity:.45;cursor:not-allowed}.field{margin-bottom:20px}.row{display:flex;align-items:center;gap:12px}.row>*{flex:1}.hint{font-size:12px;margin-top:8px;line-height:1.7;color:#748097}.range{width:100%;accent-color:var(--blue)}output{font-size:12px;color:#63738a;font-variant-numeric:tabular-nums;min-width:40px;text-align:right}.preview{display:flex;align-items:center;justify-content:center;border-radius:12px;min-height:205px;background:#101722}.preview canvas{width:208px;height:152px;image-rendering:pixelated}.previews{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}.mini{border:1px solid var(--line);border-radius:10px;text-align:center;padding:14px;color:#748097;font-size:12px}.mini canvas{display:block;margin:8px auto;background:#101722;image-rendering:pixelated}.exports{display:flex;gap:10px;margin-top:23px}.exports button{flex:1}.lower{margin-top:20px;display:flex;gap:20px;align-items:center}.lower .description{flex:1}.lower h2{margin-bottom:7px}.attach{flex:1;min-width:0}.attach .row{margin-top:12px}.filename{font-size:12px;overflow-wrap:anywhere;margin-top:9px;color:#627188}.message{min-height:24px;margin-top:14px;font-size:13px;color:#556982}.message.error{color:#c43434}details{margin-top:24px;color:#69758a;font-size:12px;line-height:1.8}summary{cursor:pointer}.footer{margin:24px 0;font-size:12px;color:#8290a2}a{color:var(--blue)}[hidden]{display:none!important}@media(max-width:700px){main{margin:24px auto;padding:0 15px}.workspace{grid-template-columns:1fr}.lower{display:block}.attach{margin-top:20px}.badge{display:none}.panel{padding:19px}h1{font-size:22px}}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #9dc5ff;outline-offset:2px}
+</style>
+<main>
+<header><div class="mark">A7</div><div><h1>A7Look 아이콘 생성기</h1><p>룩 파일에 함께 담길 작은 메뉴 아이콘을 만듭니다.</p></div><span class="badge">오프라인 · 설치 불필요</span></header>
+<section class="workspace">
+<div class="panel">
+ <div class="tabs" role="tablist" aria-label="아이콘 원본"><button id="textTab" role="tab" aria-selected="true" aria-controls="textPanel">문자 약어</button><button id="imageTab" role="tab" aria-selected="false" aria-controls="imagePanel">PNG 가져오기</button></div>
+ <div id="textPanel" role="tabpanel" aria-labelledby="textTab">
+  <div class="field"><label for="text">약어</label><input id="text" type="text" value="NC" autocomplete="off" spellcheck="false"><p class="hint">영문·숫자·한글 1–4자이며 +와 −(입력 시 -)도 지원합니다.</p></div>
+  <div class="field"><label for="font">글꼴</label><select id="font"><option value="Arial, sans-serif">Arial · 깔끔한 산세리프</option><option value="'Malgun Gothic','Apple SD Gothic Neo','Microsoft YaHei',sans-serif">시스템 고딕 · 한글/한자 적합</option><option value="Consolas,monospace">고정폭 · 숫자 적합</option></select></div>
+ </div>
+ <div id="imagePanel" role="tabpanel" aria-labelledby="imageTab" hidden>
+  <div class="field"><label for="imageFile">PNG 이미지 선택</label><input id="imageFile" type="file" accept="image/png,.png"><p class="hint">비율을 유지하며 26×19 중앙에 맞춥니다. 슬롯 번호와 카메라 테두리가 없는 투명 배경 이미지를 권장합니다.</p></div>
+  <div class="field"><label for="imageMode">도안 추출 방식</label><select id="imageMode"><option value="auto">자동 · 투명도가 있으면 알파 채널 사용</option><option value="light">밝기 · 흰색 표시, 검은색 비움</option><option value="dark">반전 밝기 · 검은색 표시, 흰색 비움</option></select></div>
+ </div>
+ <div class="field"><div class="row"><label for="scale">도안 크기</label><output id="scaleValue">90%</output></div><input class="range" id="scale" type="range" min="35" max="100" value="90"></div>
+ <div><div class="row"><label for="offset">수직 미세 조정</label><output id="offsetValue">0 px</output></div><input class="range" id="offset" type="range" min="-3" max="3" step="0.25" value="0"></div>
+ <p id="message" class="message" role="status" aria-live="polite"></p>
+</div>
+<div class="panel">
+ <h2>도안 미리 보기</h2><div class="preview"><canvas id="large" width="26" height="19" aria-label="8배 확대 미리 보기"></canvas></div>
+ <div class="previews"><div class="mini">실제 크기<canvas id="actual" width="26" height="19" aria-label="26x19 실제 크기"></canvas>26 × 19</div><div class="mini">축소 표시 참고<canvas id="small" width="22" height="16" aria-label="22x16 참고"></canvas>22 × 16</div></div>
+ <div class="exports"><button id="exportPng" class="primary">PNG 내보내기</button><button id="exportJson">아이콘 JSON 내보내기</button></div><p class="hint">도안 자체만 내보냅니다. 카메라 테두리, 선택 상태 및 방향별 표시는 쓰기 도구가 처리합니다.</p>
+</div>
+</section>
+<section class="panel lower">
+ <div class="description"><h2>기존 A7Look에 넣기</h2><p>이미 생성된 룩 파일을 선택해 현재 도안을 새 아이콘으로 담아 다른 이름으로 저장합니다. 색상 파라미터, 이름, 참조 정보는 그대로 유지됩니다.</p></div>
+ <div class="attach"><label for="lookFile">.a7look 파일 선택</label><input id="lookFile" type="file" accept=".a7look,application/json"><div id="lookName" class="filename">선택되지 않음</div><div class="row"><button id="exportLook" class="primary" disabled>아이콘 포함 A7Look 저장</button></div></div>
+</section>
+<details><summary>형식 및 사용 안내</summary><p>PNG는 26×19, 8비트 단일 채널 그레이스케일 마스크입니다(0=표시 안 함, 255=완전 표시, 회색=경계 안티앨리어싱). JSON은 A7Look 루트 계층의 menu_icon에 바로 넣을 수 있는 객체이며 schema는 a7c2-menu-icon/1입니다. 빈 도안은 허용되지 않습니다. 축소 표시 참고는 브라우저 스케일링이며 실제 쓰기 도구의 리샘플링과 약간 다를 수 있습니다.</p><p>모든 작업은 이 PC에서 선택한 파일만 처리하며 업로드하거나 카메라에 연결하지 않습니다. 아이콘을 바꿔도 룩을 재피팅하거나 짧은 id를 추가하지 않습니다. 다른 이름으로 저장 시 menu_icon만 교체되며 JSON 들여쓰기나 숫자 텍스트 표기는 달라질 수 있으나 나머지 필드 값은 그대로 유지됩니다.</p></details>
+<p class="footer">A7Look 제작 도구 · 이 파일은 그대로 공유할 수 있으며 더블 클릭해 브라우저로 열면 됩니다.</p>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), W=26,H=19;
+let mode='text',picture=null,pictureName='',look=null,lookFilename='',pixels=new Uint8Array(W*H),valid=false;
+const canvas=document.createElement('canvas');canvas.width=104;canvas.height=76;
+const ctx=canvas.getContext('2d',{willReadFrequently:true});
+function status(text,error=false){$('message').textContent=text;$('message').classList.toggle('error',error);}
+function enable(){for(const id of ['exportPng','exportJson'])$(id).disabled=!valid;$('exportLook').disabled=!valid||!look;}
+function paint(){for(const id of ['large','actual','small']){const c=$(id),g=c.getContext('2d');const mask=document.createElement('canvas');mask.width=W;mask.height=H;const m=mask.getContext('2d'),d=m.createImageData(W,H);for(let i=0;i<pixels.length;i++){d.data[i*4]=d.data[i*4+1]=d.data[i*4+2]=255;d.data[i*4+3]=pixels[i];}m.putImageData(d,0,0);g.clearRect(0,0,c.width,c.height);g.imageSmoothingEnabled=id==='small';g.drawImage(mask,0,0,c.width,c.height);}}
+function render(){
+ valid=false;pixels=new Uint8Array(W*H);enable();ctx.clearRect(0,0,104,76);
+ const scale=+$('scale').value/100,offset=+$('offset').value*4;
+ $('scaleValue').textContent=$('scale').value+'%';$('offsetValue').textContent=$('offset').value+' px';
+ try{
+  if(mode==='text'){
+   const text=$('text').value;
+   if(!/^[\p{L}\p{N}+-]{1,4}$/u.test(text))throw Error('영문·숫자·한글 1–4자(+ 또는 - 포함 가능)를 입력하세요.');
+   ctx.font='700 64px '+$('font').value;const metrics=ctx.measureText(text);
+   const width=metrics.actualBoundingBoxLeft+metrics.actualBoundingBoxRight||metrics.width;
+   const height=metrics.actualBoundingBoxAscent+metrics.actualBoundingBoxDescent||64;
+   const ratio=Math.min(96/width,64/height)*scale;
+   ctx.save();ctx.translate(52,38+offset);ctx.scale(ratio,ratio);ctx.fillStyle='white';ctx.fillText(text,(metrics.actualBoundingBoxLeft-metrics.actualBoundingBoxRight)/2,(metrics.actualBoundingBoxAscent-metrics.actualBoundingBoxDescent)/2);ctx.restore();
+  }else{
+   if(!picture)throw Error('PNG 이미지를 선택하세요.');
+   const ratio=Math.min(104/picture.width,76/picture.height)*scale;
+   ctx.drawImage(picture,(104-picture.width*ratio)/2,(76-picture.height*ratio)/2+offset,picture.width*ratio,picture.height*ratio);
+   const data=ctx.getImageData(0,0,104,76),rgba=data.data,kind=$('imageMode').value;
+   let hasAlpha=false;if(kind==='auto'){const s=document.createElement('canvas');s.width=picture.width;s.height=picture.height;const g=s.getContext('2d',{willReadFrequently:true});g.drawImage(picture,0,0);const original=g.getImageData(0,0,s.width,s.height).data;for(let i=3;i<original.length;i+=4)if(original[i]!==255){hasAlpha=true;break;}}
+   for(let i=0;i<rgba.length;i+=4){const l=Math.round(.299*rgba[i]+.587*rgba[i+1]+.114*rgba[i+2]);const a=rgba[i+3],value=hasAlpha?a:Math.round((kind==='dark'?255-l:l)*a/255);rgba[i]=rgba[i+1]=rgba[i+2]=255;rgba[i+3]=value;}
+   ctx.putImageData(data,0,0);
+  }
+  const down=document.createElement('canvas');down.width=W;down.height=H;const g=down.getContext('2d',{willReadFrequently:true});g.drawImage(canvas,0,0,W,H);const data=g.getImageData(0,0,W,H).data;for(let i=0;i<pixels.length;i++)pixels[i]=data[4*i+3];
+  if(!pixels.some(n=>n>0))throw Error('도안이 비어 있습니다. 문자, 이미지 또는 추출 방식을 조정하세요.');
+  valid=true;status('생성됨 · 26 × 19 그레이스케일 도안');
+ }catch(e){status(e.message,true);}
+ paint();enable();
+}
+function tab(value){mode=value;$('textPanel').hidden=value!=='text';$('imagePanel').hidden=value!=='image';$('textTab').setAttribute('aria-selected',value==='text');$('imageTab').setAttribute('aria-selected',value==='image');render();}
+function concat(...parts){const out=new Uint8Array(parts.reduce((a,p)=>a+p.length,0));let n=0;for(const p of parts){out.set(p,n);n+=p.length;}return out;}
+function u32(x){return new Uint8Array([(x>>>24)&255,(x>>>16)&255,(x>>>8)&255,x&255]);}
+// These checksums are mandatory PNG/zlib encoding fields, not A7Look checks
+// or firmware verification. No checksum is added to the A7Look document.
+function pngChunk(type,data){const name=new TextEncoder().encode(type),body=concat(name,data);let crc=0xffffffff;for(const b of body){crc^=b;for(let j=0;j<8;j++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}return concat(u32(data.length),body,u32((crc^0xffffffff)>>>0));}
+function pngBytes(){
+ if(!valid)throw Error('먼저 유효한 도안을 생성하세요.');
+ const raw=new Uint8Array((W+1)*H);for(let y=0;y<H;y++)raw.set(pixels.subarray(y*W,(y+1)*W),y*(W+1)+1);
+ // A single uncompressed DEFLATE block keeps the entire 8-bit grayscale PNG
+ // deterministic and tiny without libraries or an online conversion service.
+ let a=1,b=0;for(const x of raw){a=(a+x)%65521;b=(b+a)%65521;}
+ const n=raw.length,z=concat(new Uint8Array([0x78,0x01,1,n&255,n>>>8,(~n)&255,((~n)>>>8)&255]),raw,u32(((b<<16)|a)>>>0));
+ return concat(new Uint8Array([137,80,78,71,13,10,26,10]),pngChunk('IHDR',concat(u32(W),u32(H),new Uint8Array([8,0,0,0,0]))),pngChunk('IDAT',z),pngChunk('IEND',new Uint8Array()));
+}
+function iconObject(){const bytes=pngBytes();let binary='';for(const b of bytes)binary+=String.fromCharCode(b);const label=mode==='text'?$('text').value:Array.from(pictureName.replace(/\.png$/i,'')).slice(0,32).join('').replace(/[\x00-\x1f]/g,'');return {schema:'a7c2-menu-icon/1',png_base64:btoa(binary),...(label?{label}:{})};}
+function stem(){const value=mode==='text'?$('text').value:pictureName.replace(/\.png$/i,'');return (value||'icon').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_');}
+function download(data,type,name){const url=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
+function action(fn){try{fn();}catch(e){status(e.message,true);}}
+$('textTab').onclick=()=>tab('text');$('imageTab').onclick=()=>tab('image');
+for(const id of ['text','font','scale','offset','imageMode'])$(id).addEventListener('input',render);
+$('imageFile').addEventListener('change',async()=>{
+ const file=$('imageFile').files[0];if(!file)return;picture=null;pictureName='';valid=false;enable();
+ try{if(file.size>16*1024*1024)throw Error('16 MiB 미만 PNG를 선택하세요.');const sig=new Uint8Array(await file.slice(0,24).arrayBuffer());if(sig.length<24||![137,80,78,71,13,10,26,10].every((v,i)=>sig[i]===v))throw Error('PNG 형식 파일을 선택하세요.');const view=new DataView(sig.buffer);if(view.getUint32(16)>4096||view.getUint32(20)>4096)throw Error('이미지를 4096×4096 이하로 줄여 주세요.');const image=await createImageBitmap(file);picture=image;pictureName=file.name;mode='image';tab('image');}catch(e){pixels=new Uint8Array(W*H);paint();status(e.message,true);enable();}
+});
+$('lookFile').addEventListener('change',async()=>{
+ look=null;lookFilename='';$('lookName').textContent='선택되지 않음';enable();const file=$('lookFile').files[0];if(!file)return;
+ try{if(file.size>64*1024*1024)throw Error('룩 파일 크기가 64 MiB를 초과합니다.');const d=JSON.parse((await file.text()).replace(/^\uFEFF/,''));if(!d||Array.isArray(d)||!['a7c2-creative-look/1','a7c2-creative-look/2'].includes(d.schema)||d.target?.model!=='ILCE-7CM2'||d.target?.firmware!=='2.01'||d.base!=='ST'||d.table_format!=='native-5x9x9-s7-planar'||typeof d.name!=='string'||!d.table_base64||d.schema.endsWith('/2')&&!d.edit_native)throw Error('기존 C2 .a7look 파일을 선택하세요.');look=d;lookFilename=file.name;$('lookName').textContent=d.name+' · '+file.name;enable();status('룩을 불러왔습니다. 저장 시 아이콘만 교체됩니다.');}catch(e){status(e.message,true);}
+});
+$('exportPng').onclick=()=>action(()=>download(pngBytes(),'image/png',stem()+'-26x19.png'));
+$('exportJson').onclick=()=>action(()=>download(JSON.stringify(iconObject(),null,2)+'\n','application/json',stem()+'-menu-icon.json'));
+$('exportLook').onclick=()=>action(()=>{if(!look)throw Error('먼저 A7Look 파일을 선택하세요.');const result={...look,menu_icon:iconObject()};download(JSON.stringify(result,null,2)+'\n','application/json',lookFilename.replace(/\.a7look$/i,'')+'-icon.a7look');});
+document.fonts.ready.then(render);
+</script>
+</html>

@@ -103,7 +103,7 @@ def test_changing_camera_files_stop_without_deleting_them(tmp_path):
     cam=camera({});calls=[b'first',b'changed']
     def read(path,missing=False):return calls.pop(0) if path=='/tmp/jiritsu/shutter.staged.so' else None
     cam.read.side_effect=read
-    with patch.object(trial,'factory',return_value=cam),pytest.raises(RuntimeError,match='계속 바뀌고 있'):
+    with patch.object(trial,'factory',return_value=cam),pytest.raises(RuntimeError,match='아직 변하고 있습니다'):
         with replacement.CurrentRequest(root,state,'audition') as request:request.open(None)
     cam.temp_remove.assert_not_called()
 

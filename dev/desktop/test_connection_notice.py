@@ -7,7 +7,7 @@ from desktopapp import window
 
 
 def test_notice_distinguishes_camera_prompt_from_actual_tool_failure():
-    for phrase in ('연결된 기기를 확인하십시오','정상입니다','전체 로그','대용량 저장장치','모든 읽기/쓰기가 끝','진단 패키지'):
+    for phrase in ('연결된 장치를 확인하십시오','정상입니다','전체 로그','대용량 저장장치','모든 읽기와 쓰기가 끝난','진단 패키지'):
         assert phrase in connectionguide.TEXT
     with patch.object(window.W.QMessageBox,'information') as popup:
         window.Window.show_connection_notice(Mock())
@@ -18,6 +18,7 @@ def test_notice_distinguishes_camera_prompt_from_actual_tool_failure():
 def test_gui_start_schedules_notice_after_show_before_any_operation():
     app=Mock();app.exec.return_value=0
     with patch.object(window.W.QApplication,'instance',return_value=app), \
+         patch.object(window,'require_consent',return_value=True), \
          patch.object(window,'Window') as ctor, \
          patch.object(window.QtCore.QTimer,'singleShot') as timer, \
          patch.object(sys,'argv',['A7C2Tools.exe']):

@@ -34,7 +34,7 @@ def download(platform):
             return data,url
         except Exception as exc:
             detail=url+': '+repr(exc);errors.append(detail);print(detail,flush=True)
-    raise RuntimeError('ExifTool 자동 다운로드에 실패해 이번에는 카메라 작업을 시작하지 않았습니다. 네트워크를 확인한 뒤 같은 버튼을 다시 누르세요. 전체 오류:\n'+'\n'.join(errors))
+    raise RuntimeError('ExifTool 자동 다운로드에 실패했습니다(카메라 작업은 시작되지 않음). 네트워크를 확인한 뒤 같은 버튼을 다시 누르세요. 전체 오류:\n'+'\n'.join(errors))
 
 
 def relative_name(name):
@@ -97,7 +97,7 @@ def ensure(preferred=None):
     if found:candidates.append(Path(found))
     for path in candidates:
         if path.is_file():return str(path.resolve())
-    print('Lightroom용 ExifTool 보조 프로그램을 준비하는 중입니다(컴퓨터 쪽만, 카메라에 연결하지 않음).',flush=True)
+    print('Lightroom용 ExifTool 보조 프로그램을 준비하는 중입니다(PC 전용, 카메라 미연결).',flush=True)
     return str(install(cache).resolve())
 
 

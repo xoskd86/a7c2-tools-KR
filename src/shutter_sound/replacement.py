@@ -20,7 +20,7 @@ def command_lock(root):
     lock=DeviceLock(root.parent/('.'+root.name+'.sound.lock'))
     try:lock.__enter__()
     except ValueError as exc:
-        raise RuntimeError('다른 사운드 작업이 아직 실행 중입니다. 끝난 뒤 다시 누르세요.') from exc
+        raise RuntimeError('다른 사운드 작업이 아직 실행 중입니다. 완료된 뒤에 다시 눌러 주세요.') from exc
     _local.locks=held|{root}
     try:yield
     finally:
@@ -94,7 +94,7 @@ class CurrentRequest:
             self.state.setdefault('history',[]).append(dict(command=pending.get('command'),job=pending.get('job'),
                 phase='superseded_by_current_selection',outcome=pending.get('outcome'),replacement=self.command))
             self.state['pending']=None
-            print('이번 선택으로 사운드를 교체합니다. 이전 작업은 보관 처리했으며, 이어서 카메라의 현재 상태를 읽고 이전 명령은 재실행하지 않습니다.',flush=True)
+            print('이번 선택으로 사운드를 교체합니다. 이전 작업은 보관했으며 이전 명령을 재실행하지 않고 카메라 현재 상태를 읽습니다.',flush=True)
         if self.refresh:
             if self.state.get('native_job'):
                 self.state.setdefault('history',[]).append(dict(command='previous_native_support',
@@ -120,7 +120,7 @@ class CurrentRequest:
             finally:self.opening=False
             self.prepare()
         if expected and any(expected.get(k)!=self.camera.identity.get(k) for k in ('model','serial_sha256')):
-            raise ValueError('현재 사운드 작업의 카메라 본체 바인딩이 일치하지 않습니다')
+            raise ValueError('현재 사운드 작업의 본체 바인딩이 일치하지 않습니다')
         return self.camera
 
     def prepare(self):
@@ -139,12 +139,9 @@ def prepare_current(camera,folder,command):
         camera.mark_unknown()
         link=getattr(camera,'link',None)
         if link is not None:link.mutating=True
-        raise RuntimeError('카메라 실행 진입점이 아직 사용 중이라 이번 사운드 작업은 시작되지 않았습니다. 실행 중인 작업이 끝날 때까지 기다리세요.')
-    names=('shutter.staged.so','shutter.probe.result','a7c2.probe.result',
-           'lut-runtime-staged.so','a7c2.runtime.result','lut-program-staged.so',
-           'a7c2.install.request','a7c2.install.result','a7c2.wbi.request','a7c2.wbi.result',
-           'checkpoint.staged.so','checkpoint.program.request','checkpoint.program.result',
-           'checkpoint.names.request','checkpoint.names.result')
+        raise RuntimeError('카메라 실행 진입점이 아직 사용 중이어서 이번 사운드 작업을 시작하지 않았습니다. 실행 중인 작업이 끝나기를 기다려 주세요.')
+    from looktool.requestcleanup import namespace
+    names=namespace()
     actual={n:camera.read('/tmp/jiritsu/'+n,True) for n in names}
     actual={n:raw for n,raw in actual.items() if raw is not None}
     # Save never needs the old RAM audition marker. A new audition removes
@@ -157,10 +154,10 @@ def prepare_current(camera,folder,command):
         (folder/(name+'.before.private.bin')).write_bytes(raw)
     try:
         if camera.temp_read('libJit.so',True) is not None:
-            raise RuntimeError('카메라가 다른 작업을 시작해 이번 사운드 교체는 실행되지 않았습니다.')
+            raise RuntimeError('카메라에서 다른 작업이 시작되어 이번 사운드 교체는 실행되지 않았습니다.')
         for name,raw in actual.items():
             current=camera.read('/tmp/jiritsu/'+name,True)
-            if current!=raw:raise RuntimeError('카메라 임시 상태가 계속 바뀌고 있습니다. 현재 작업이 끝날 때까지 기다리세요.')
+            if current!=raw:raise RuntimeError('카메라 임시 상태가 아직 변하고 있습니다. 현재 작업이 끝나기를 기다려 주세요.')
         for name in actual:
             camera.temp_remove(name)
             current=camera.read('/tmp/jiritsu/'+name,True)

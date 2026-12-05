@@ -20,7 +20,7 @@ class SoundActionErrorTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, '소리가 거의 없습니다') as caught:
                 sound.run('sound_import', dict(source=str(source), start=0, duration=.01,
                                                workspace=str(root / 'sound')))
-            self.assertIn('이번에는 카메라 읽기/쓰기를 하지 않았습니다', str(caught.exception))
+            self.assertIn('카메라 읽기·쓰기 없음', str(caught.exception))
             self.assertNotIn('see the complete backend log', str(caught.exception))
 
     def test_audition_precheck_needs_a_converted_clip(self):

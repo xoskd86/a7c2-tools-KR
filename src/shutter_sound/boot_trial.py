@@ -24,13 +24,13 @@ PATHS = ('/usr/share/avsystemsound/custom-shutter.bin',
 def update_plan(camera,root,components,payload,zig):
     """Publish current selected bytes, including after a files-only old attempt."""
     old_csv=camera.read(PATHS[1],True) or b''
-    if len(old_csv)>=4096:raise ValueError('이전 커스텀 사운드 구성이 너무 커서 이번 교체의 근거로 사용할 수 없습니다')
+    if len(old_csv)>=4096:raise ValueError('이전 커스텀 사운드 설정이 너무 커서 이번 교체 기준으로 사용할 수 없습니다')
     try:active=current_sound(old_csv) if old_csv else None
     except ValueError:active=None
     same=bool(active and camera.read(active[0],True)==payload)
     names=['custom-shutter-a.bin','custom-shutter-b.bin','custom-shutter.bin']
     filename=Path(active[0]).name if same else next((name for name in names if name.encode() not in old_csv),None)
-    if filename is None:raise ValueError('이전 커스텀 사운드 구성에 충돌하는 파일 참조가 있습니다. 진단 패키지를 보존하세요')
+    if filename is None:raise ValueError('이전 커스텀 사운드 설정에 충돌하는 파일 참조가 포함되어 있습니다. 진단 패키지를 보존하세요')
     name='/usr/share/avsystemsound/'+filename
     csv=boot_sound.CSV.replace(b'custom-shutter.bin',Path(name).name.encode()).replace(b'0xEC0',('0x%X'%len(payload)).encode())
     Path(components['csv']).write_bytes(csv)
@@ -67,7 +67,7 @@ def replace_connected(camera,before,root,backup_copy,state,payload,zig):
     prior_audio=camera.read(active[0],True) if active else None
     same=prior_audio==payload
     filename=next((name for name in ('custom-shutter-a.bin','custom-shutter-b.bin','custom-shutter.bin') if name.encode() not in old_csv),None)
-    if not same and filename is None:raise ValueError('이전 커스텀 사운드 구성에 충돌하는 파일 참조가 있습니다')
+    if not same and filename is None:raise ValueError('이전 커스텀 사운드 설정에 충돌하는 파일 참조가 포함되어 있습니다')
     name=active[0] if same else '/usr/share/avsystemsound/'+filename
     csv=old_csv if same else boot_sound.CSV.replace(b'custom-shutter.bin',Path(name).name.encode()).replace(b'0xEC0',('0x%X'%len(payload)).encode())
     Path(components['csv']).write_bytes(csv)
@@ -126,9 +126,10 @@ def current_probe(ap,output,zig=None):
         lines.append('static const u8 '+name+'[]={'+','.join(map(str,ap[at:at+20]))+'};')
     lines+=['#define CHECK_EXTRA_GUARDS 1','struct ExtraGuard {u64 offset;u32 length;const u8 *bytes;};']
     rows=[]
-    for i,(at,old,new) in enumerate(boot_sound.expected_windows()):
+    for i,(at,old,new) in enumerate(boot_sound.current_windows(ap)):
         actual=ap[at:at+len(old)]
-        if actual not in (old,new):raise ValueError('Current sound-hook bytes conflict at '+hex(at))
+        import targeted_sound
+        if actual not in targeted_sound.allowed(at,old,new):raise ValueError('Current sound-hook bytes conflict at '+hex(at))
         lines.append('static const u8 guard_'+str(i)+'[]={'+','.join(map(str,actual))+'};')
         rows.append('{'+str(at)+'UL,'+str(len(actual))+',guard_'+str(i)+'}')
     lines+=['static const struct ExtraGuard extra_guards[]={'+','.join(rows)+'};',
@@ -253,9 +254,8 @@ def install(root, backup_copy, native_job, audio_job, payload, battery, zig=None
     root.mkdir(parents=True, exist_ok=False)
     state = {'schema': 'a7c2-native-boot-sound-job/1', 'phase': 'preparing',
              'identity': original['identity'], 'camera_firmware_written': False,
-             'battery_percent_reported': power['battery_percent'], 'power_confirmation': power, 'journal': [],
-             'owner_audio_job': str(Path(audio_job).resolve()) if audio_job else None,
-             'owner_listening_confirmed':bool(evidence.get('owner_audio_correct')),
+             'power_confirmation': power, 'journal': [],
+             'audio_job': str(Path(audio_job).resolve()) if audio_job else None,
              'original_file_absence_required': list(PATHS)}
     trial.save(root, state)
     try:
@@ -322,7 +322,7 @@ def install(root, backup_copy, native_job, audio_job, payload, battery, zig=None
 def restore(root, zig=None, camera_factory=trial.factory):
     root = Path(root)
     state = json.loads((root / 'job.private.json').read_text(encoding='utf-8'))
-    if state['phase'] not in ('installed_cold_test_pending', 'loaded_owner_confirmation_pending', 'owner_confirmed_working'):
+    if state['phase'] not in ('installed_cold_test_pending', 'loaded', 'loaded_owner_confirmation_pending', 'owner_confirmed_working'):
         raise ValueError('Inspect the original job before restoration; unknown operations are not repeated')
     components = state['components']
     state['phase'] = 'restoring_boot_hook_first'
@@ -357,10 +357,10 @@ def restore(root, zig=None, camera_factory=trial.factory):
     return state
 
 
-def verify_loaded(root, heard_correct=False, camera_factory=trial.factory):
+def verify_loaded(root, camera_factory=trial.factory):
     root = Path(root)
     state = json.loads((root / 'job.private.json').read_text(encoding='utf-8'))
-    if state['phase'] not in ('installed_cold_test_pending', 'loaded_owner_confirmation_pending', 'owner_confirmed_working'):
+    if state['phase'] not in ('installed_cold_test_pending', 'loaded', 'loaded_owner_confirmation_pending', 'owner_confirmed_working'):
         raise ValueError('Use a completed installation job after a cold power cycle')
     components = state['components']
     with camera_factory(state['identity']) as camera:
@@ -376,8 +376,9 @@ def verify_loaded(root, heard_correct=False, camera_factory=trial.factory):
                 raise ValueError('Installed private audio files differ')
         state['loaded_code_and_owned_custom_descriptor_verified'] = True
         state['loaded_sound'] = selected
-        state['owner_persistent_audio_correct'] = bool(heard_correct)
-        state['phase'] = 'owner_confirmed_working' if heard_correct else 'loaded_owner_confirmation_pending'
+        state.pop('owner_persistent_audio_correct',None)
+        state.pop('owner_listening_confirmed',None)
+        state['phase'] = 'loaded'
         trial.save(root, state)
     return state
 
@@ -389,7 +390,7 @@ def main(argv=None):
     a.add_argument('--job', type=Path, required=True)
     a.add_argument('--backup-copy', type=Path, required=True)
     a.add_argument('--native-sound-job', type=Path, required=True)
-    a.add_argument('--confirmed-audio-job', type=Path, required=True)
+    a.add_argument('--audio-job', type=Path)
     a.add_argument('--native-bin', type=Path, required=True)
     a.add_argument('--battery-percent', type=int, required=True)
     a.add_argument('--zig')
@@ -400,15 +401,14 @@ def main(argv=None):
     s.add_argument('--job', type=Path, required=True)
     v = sub.add_parser('verify')
     v.add_argument('--job', type=Path, required=True)
-    v.add_argument('--heard-correct', action='store_true', help='Owner confirms correct content, pitch/speed and normal shooting/playback after cold boot')
     args = p.parse_args(argv)
     if args.command == 'install':
         result = install(args.job, args.backup_copy, args.native_sound_job,
-            args.confirmed_audio_job, args.native_bin.read_bytes(), args.battery_percent, args.zig)
+            args.audio_job, args.native_bin.read_bytes(), args.battery_percent, args.zig)
     elif args.command == 'restore':
         result = restore(args.job, args.zig)
     elif args.command == 'verify':
-        result = verify_loaded(args.job, args.heard_correct)
+        result = verify_loaded(args.job)
     else:
         result = json.loads((args.job / 'job.private.json').read_text(encoding='utf-8'))
     print(json.dumps({key: result.get(key) for key in

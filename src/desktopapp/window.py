@@ -1,4 +1,4 @@
-"""Six explicit workflows, background workers and a complete diagnostic log."""
+"""Current desktop workflows, shared workers and diagnostic logging."""
 from datetime import datetime
 import json
 from pathlib import Path
@@ -9,19 +9,52 @@ from . import VERSION
 from . import jobs
 from . import presets
 from . import reloadguide
+from .disclaimer import require_consent
 
-DRIVER_HINT = ('\n드라이버 또는 연결에 실패했습니다: 먼저 "연결 및 드라이버" 페이지에서 드라이버를 제거한 뒤 다시 설치하세요. 그래도 안 되면 '
-               '같은 페이지의 "Zadig로 드라이버 수동 설치"를 눌러 안내에 따라 0E8A와 0336 두 ID에 각각 libusbK를 설치하세요.')
+DRIVER_HINT = ('\n드라이버 또는 연결이 성공하지 못했습니다. 먼저 "드라이버 설치" 페이지에서 "카메라 드라이버 제거 및 Windows 기본 연결 복원" 후 다시 설치해 보세요. '
+               '그래도 안 되면 같은 페이지의 "Zadig로 드라이버 수동 설치(자동 실패 시)"를 눌러 안내에 따라 0E8A와 0336 두 ID에 각각 libusbK를 설치하세요.')
 from . import connectionguide
 from .paths import ROOT, data_root, load_settings, write_json
-from .theme import WINDOW as STYLE
+from .theme import WINDOW as STYLE, asset
+
+NAVIGATION = (
+    ('install','설치 마법사','firmware'),('drivers','드라이버 설치','driver'),
+    ('trust','최초 신뢰','trust'),('firmware','펌웨어 생성','firmware'),
+    ('looks','크리에이티브 룩','looks'),('sound','셔터음','sound'),
+    ('recovery','원클릭 복구','restore'),('advanced','고급 설정','connection'),
+)
+
+
+class TransportChoice(W.QWidget):
+    changed=QtCore.Signal()
+
+    def __init__(self,key):
+        super().__init__()
+        self.setObjectName(key+'Transport')
+        # Drawn as a two-segment control; the exclusive checkboxes stay as-is.
+        self.setProperty('segmented',True);self.setAttribute(QtCore.Qt.WA_StyledBackground,True)
+        row=W.QHBoxLayout(self);row.setContentsMargins(2,2,2,2);row.setSpacing(0)
+        self.usb=W.QCheckBox('USB · 케이블');self.ssh=W.QCheckBox('SSH · Wi-Fi')
+        self.usb.setObjectName(key+'Usb');self.ssh.setObjectName(key+'Ssh')
+        self.group=W.QButtonGroup(self);self.group.setExclusive(True)
+        for index,button in enumerate((self.usb,self.ssh)):
+            self.group.addButton(button,index);row.addWidget(button)
+        self.usb.setChecked(True)
+        self.group.idToggled.connect(lambda index,checked:self.changed.emit() if checked else None)
+
+    def value(self):return 'ssh' if self.ssh.isChecked() else 'usb'
+
+    def select(self,value):
+        if value not in ('usb','ssh'):raise ValueError('Unknown connection choice')
+        (self.ssh if value=='ssh' else self.usb).setChecked(True)
 
 
 class Window(W.QMainWindow):
     def __init__(self, *, demo=False):
         super().__init__()
-        self.setWindowTitle('A7C II Tools · Desktop Preview')
-        self.resize(1130, 850)
+        self.setWindowTitle('A7C II Tools · '+VERSION)
+        self.setWindowIcon(QtGui.QIcon(asset('mark.png')))
+        self.resize(1180, 860)
         self.setMinimumSize(960, 730)
         self.settings = load_settings()
         self.fields, self.buttons = {}, []
@@ -32,66 +65,125 @@ class Window(W.QMainWindow):
         self.camera_operation = False
         self.setStyleSheet(STYLE)
         central = W.QWidget()
+        central.setObjectName('content')
         self.setCentralWidget(central)
         layout = W.QHBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        sidebar = W.QFrame()
+        sidebar.setObjectName('sidebar')
+        sidebar.setFixedWidth(228)
+        side = W.QVBoxLayout(sidebar)
+        side.setContentsMargins(14, 22, 14, 16)
+        side.setSpacing(0)
+        brand = W.QHBoxLayout()
+        brand.setSpacing(10)
+        brand.setContentsMargins(6, 0, 0, 0)
+        mark = W.QLabel()
+        mark.setPixmap(QtGui.QIcon(asset('mark.png')).pixmap(QtCore.QSize(34, 34), self.devicePixelRatioF()))
+        mark.setFixedSize(34, 34)
+        brand.addWidget(mark, 0, QtCore.Qt.AlignTop)
+        names = W.QVBoxLayout()
+        names.setSpacing(1)
+        brand_name = W.QLabel('A7C II Tools')
+        brand_name.setObjectName('brandName')
+        names.addWidget(brand_name)
+        self.description = W.QLabel()
+        self.description.setObjectName('brandDetail')
+        self.description.setWordWrap(True)
+        names.addWidget(self.description)
+        brand.addLayout(names, 1)
+        side.addLayout(brand)
+        side.addSpacing(22)
         self.nav = W.QListWidget()
-        self.nav.setFixedWidth(205)
-        self.nav.addItems(['홈 · 원클릭 설치', '연결 및 드라이버', '공장 기능 복원', 'FL2 / FL3', '커스텀 크리에이티브 룩', '세로 표시', '전자 셔터음'])
-        layout.addWidget(self.nav)
-        right = W.QVBoxLayout()
-        right.setContentsMargins(22, 18, 22, 16)
-        layout.addLayout(right, 1)
-        heading = W.QHBoxLayout()
-        title = W.QLabel('A7C II Tools')
-        title.setStyleSheet('font-size:25px;font-weight:650;')
-        heading.addWidget(title)
-        heading.addStretch()
-        heading.addWidget(W.QLabel('펌웨어 버전'))
+        self.nav.setObjectName('nav')
+        self.nav.setIconSize(QtCore.QSize(18, 18))
+        self.nav.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.nav.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.nav_items={}
+        for key,title,icon in NAVIGATION:
+            if key=='drivers'and sys.platform=='darwin':title='USB 연결'
+            item=W.QListWidgetItem(QtGui.QIcon(asset('nav/'+icon+'.svg')),title)
+            item.setData(QtCore.Qt.UserRole,key);item.setSizeHint(QtCore.QSize(0,36))
+            self.nav.addItem(item);self.nav_items[key]=item
+        side.addWidget(self.nav, 1)
+        base = W.QHBoxLayout()
+        base.setContentsMargins(8, 10, 2, 0)
+        caption = W.QLabel('순정 기준 버전')
+        caption.setObjectName('sidebarCaption')
+        base.addWidget(caption)
+        base.addStretch()
         self.firmware = W.QComboBox()
         self.firmware.addItems(['2.01'])
-        heading.addWidget(self.firmware)
-        right.addLayout(heading)
-        self.description = W.QLabel(('Windows 테스트 버전' if sys.platform == 'win32' else '데스크톱 개발 버전') + ' · 원클릭 설치와 6가지 기능 · ' + VERSION)
-        self.description.setProperty('hint', True)
-        right.addWidget(self.description)
+        base.addWidget(self.firmware)
+        side.addLayout(base)
+        layout.addWidget(sidebar)
+        right = W.QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+        layout.addLayout(right, 1)
         self.pages = W.QStackedWidget()
         right.addWidget(self.pages, 1)
-        self.home_page()
-        self.connection_page()
-        self.recovery_page()
-        self.fl23_page()
-        self.look_page()
-        self.vertical_page()
-        self.sound_page()
-        self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
-        self.nav.setCurrentRow(0)
+        self.page_widgets={}
+        builders=(('install',self.install_guide_page),('drivers',self.connection_page),
+                  ('recovery',self.recovery_page),('looks',self.look_page),('sound',self.sound_page),
+                  ('firmware',self.firmware_page),('trust',self.trust_page),('advanced',self.advanced_settings_page))
+        for key,build in builders:
+            build();self.page_widgets[key]=self.pages.widget(self.pages.count()-1)
+        self.install_guide.bind()
+        self.nav.currentItemChanged.connect(lambda item,previous:self.show_page(item.data(QtCore.Qt.UserRole))if item else None)
+        self.description.setText('PC 제작 및 편집\nSSH / USB 업데이트 · ' + VERSION)
+        self.select_page('install')
+        self.polish_pages()
+        footer = W.QFrame()
+        footer.setObjectName('footer')
+        activity = W.QVBoxLayout(footer)
+        activity.setContentsMargins(0, 0, 0, 0)
+        activity.setSpacing(0)
         self.progress = W.QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         self.progress.setTextVisible(False)
-        right.addWidget(self.progress)
-        self.status = W.QLabel('준비 완료. 왼쪽에서 기능을 선택하세요. 프로그램을 실행하는 것만으로는 카메라에 접근하지 않습니다.')
-        self.status.setWordWrap(True)
-        right.addWidget(self.status)
-        self.log = W.QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setMaximumHeight(180)
-        self.log.setPlaceholderText('전체 실행 로그와 원본 오류가 여기에 표시됩니다.')
-        right.addWidget(self.log)
+        activity.addWidget(self.progress)
         bottom = W.QHBoxLayout()
+        bottom.setContentsMargins(24, 9, 20, 10)
+        bottom.setSpacing(8)
+        self.status_dot = W.QLabel()
+        self.status_dot.setObjectName('statusDot')
+        bottom.addWidget(self.status_dot, 0, QtCore.Qt.AlignVCenter)
+        bottom.addSpacing(2)
+        self.status = W.QLabel('준비됨. 설치 마법사 순서대로 진행하세요. 앱을 실행할 때는 카메라에 접근하지 않습니다.')
+        self.status.setObjectName('statusText')
+        self.status.setWordWrap(True)
+        self.status.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        bottom.addWidget(self.status, 1)
+        self.log_toggle = W.QToolButton()
+        self.log_toggle.setText('로그')
+        self.log_toggle.setCheckable(True)
+        self.log_toggle.setToolTip('전체 실행 로그 표시 또는 숨기기')
+        bottom.addWidget(self.log_toggle)
         open_log = W.QPushButton('작업 폴더 열기')
         open_log.clicked.connect(self.open_job)
         bottom.addWidget(open_log)
         export = W.QPushButton('진단 패키지 내보내기')
         export.clicked.connect(self.export_logs)
         bottom.addWidget(export)
-        bottom.addStretch()
         self.stop = W.QPushButton('오프라인 작업 중지')
         self.stop.setEnabled(False)
         self.stop.clicked.connect(self.cancel_offline)
         bottom.addWidget(self.stop)
-        right.addLayout(bottom)
+        activity.addLayout(bottom)
+        self.log = W.QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setFixedHeight(150)
+        self.log.setPlaceholderText('전체 실행 로그와 원본 오류 메시지가 여기에 표시됩니다.')
+        self.log.setVisible(False)
+        log_box = W.QHBoxLayout()
+        log_box.setContentsMargins(20, 0, 20, 14)
+        log_box.addWidget(self.log)
+        activity.addLayout(log_box)
+        self.log_toggle.toggled.connect(self.log.setVisible)
+        right.addWidget(footer)
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.poll_job)
         self.timer.start(250)
@@ -99,219 +191,150 @@ class Window(W.QMainWindow):
     def page(self, title, detail):
         wrapper = W.QScrollArea()
         wrapper.setWidgetResizable(True)
+        wrapper.setFrameShape(W.QFrame.NoFrame)
         body = W.QWidget()
-        layout = W.QVBoxLayout(body)
-        layout.setContentsMargins(0, 8, 8, 8)
+        body.setObjectName('pageBody')
+        outer = W.QHBoxLayout(body)
+        outer.setContentsMargins(44, 34, 36, 28)
+        column = W.QWidget()
+        column.setMaximumWidth(840)
+        outer.addWidget(column, 1)
+        outer.addStretch(0)
+        layout = W.QVBoxLayout(column)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
         label = W.QLabel(title)
-        label.setStyleSheet('font-size:20px;font-weight:600;')
+        label.setProperty('pageTitle', True)
         layout.addWidget(label)
         hint = W.QLabel(detail)
         hint.setWordWrap(True)
-        hint.setProperty('hint', True)
+        hint.setProperty('subtitle', True)
         layout.addWidget(hint)
+        layout.addSpacing(8)
         wrapper.setWidget(body)
         self.pages.addWidget(wrapper)
         return layout
+
+    def select_page(self,key):
+        self.nav.setCurrentItem(self.nav_items[key])
+
+    def show_page(self,key):
+        self.install_guide.mount(key=='install')
+        self.pages.setCurrentWidget(self.page_widgets[key])
+        self.install_guide.refresh()
 
     def box(self, layout, title):
         group = W.QGroupBox(title)
         form = W.QFormLayout(group)
         form.setFieldGrowthPolicy(W.QFormLayout.AllNonFixedFieldsGrow)
+        form.setLabelAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
+        form.setHorizontalSpacing(18)
+        form.setVerticalSpacing(10)
         layout.addWidget(group)
         return form
+
+    def card(self, layout, title=None, *, stretch=0):
+        """A grey tile with an optional heading; returns its vertical layout."""
+        frame = W.QFrame()
+        frame.setProperty('card', True)
+        inner = W.QVBoxLayout(frame)
+        inner.setContentsMargins(18, 16, 18, 16)
+        inner.setSpacing(10)
+        if title:
+            heading = W.QLabel(title)
+            heading.setProperty('section', True)
+            inner.addWidget(heading)
+        layout.addWidget(frame, stretch)
+        return inner
 
     def advanced(self, layout, title):
         toggle = W.QToolButton()
         toggle.setText(title)
         toggle.setCheckable(True)
+        toggle.setProperty('disclosure', True)
         toggle.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
-        toggle.setArrowType(QtCore.Qt.RightArrow)
+        toggle.setIcon(QtGui.QIcon(asset('chevron-right.svg')))
+        toggle.setIconSize(QtCore.QSize(14, 14))
         content = W.QWidget()
         content.setVisible(False)
         inner = W.QVBoxLayout(content)
-        inner.setContentsMargins(0, 0, 0, 0)
+        inner.setContentsMargins(0, 0, 0, 6)
+        inner.setSpacing(10)
         toggle.toggled.connect(content.setVisible)
-        toggle.toggled.connect(lambda open: toggle.setArrowType(QtCore.Qt.DownArrow if open else QtCore.Qt.RightArrow))
-        layout.addWidget(toggle)
+        toggle.toggled.connect(lambda open: toggle.setIcon(QtGui.QIcon(asset('chevron-open.svg' if open else 'chevron-right.svg'))))
+        layout.addSpacing(4)
+        layout.addWidget(toggle, 0, QtCore.Qt.AlignLeft)
         layout.addWidget(content)
         return inner
+
+    def polish_pages(self):
+        """Apply the layout conventions every page shares.
+
+        Long explanatory labels become secondary notes, and stand-alone
+        buttons keep their natural width instead of stretching across the
+        page. Widgets, names and behaviour are untouched.
+        """
+        from .lookeditor import LookEditor
+        skip = tuple(self.pages.widget(i).findChildren(LookEditor) for i in range(self.pages.count()))
+        editors = {editor for group in skip for editor in group}
+
+        def inside_editor(widget):
+            parent = widget
+            while parent is not None:
+                if parent in editors:return True
+                parent = parent.parentWidget()
+            return False
+
+        for index in range(self.pages.count()):
+            page = self.pages.widget(index)
+            for label in page.findChildren(W.QLabel):
+                standalone = isinstance(label.parentWidget().layout(), W.QVBoxLayout) and len(label.text()) >= 24
+                if ((label.wordWrap() or standalone) and not inside_editor(label) and not any(
+                        label.property(name) for name in ('hint','subtitle','pageTitle','callout','section','warning'))):
+                    label.setProperty('note', True)
+                    label.setWordWrap(True)
+            column = page.widget().layout().itemAt(0).widget()
+            self._align_buttons(column.layout(), editors)
+
+    def _align_buttons(self, layout, editors):
+        if layout is None or layout.property('fill'):return
+        items = [layout.itemAt(i) for i in range(layout.count())]
+        if isinstance(layout, W.QVBoxLayout):
+            for item in items:
+                widget = item.widget()
+                if isinstance(widget, W.QPushButton):layout.setAlignment(widget, QtCore.Qt.AlignLeft)
+        elif isinstance(layout, W.QHBoxLayout):
+            widgets = [item.widget() for item in items if item.widget() is not None]
+            if (widgets and not any(item.spacerItem() for item in items)
+                    and all(isinstance(w, (W.QPushButton, W.QComboBox)) for w in widgets)):
+                layout.addStretch(1)
+        for item in items:
+            if item.layout() is not None:
+                self._align_buttons(item.layout(), editors)
+            widget = item.widget()
+            if widget is not None and widget not in editors and not isinstance(widget, W.QGroupBox) and widget.layout() is not None:
+                self._align_buttons(widget.layout(), editors)
 
     def direct_args(self, group, **values):
         work = self.work(group)
         return dict(self.common(), workspace=work, **{key: value for key, value in values.items() if key != 'mode'})
 
-    def setup_args(self):
-        root = self.settings.get('setup_work', '')
-        state = Path(root, 'setup.private.json') if root else None
-        if state is not None and state.is_file():
-            saved = json.loads(state.read_text(encoding='utf-8'))
-            if saved['phase'] != 'COMPLETE':
-                return dict(self.common(), workspace=root, options=saved['options'])
-        root = self.work('setup')
-        tool = ROOT / ('desktop-assets/exiftool/exiftool.exe' if sys.platform=='win32' else 'desktop-assets/exiftool/exiftool')
-        looks = [dict(slot=s, path=self.text('setup_look_' + str(s))) for s in range(1, 7) if self.text('setup_look_' + str(s))]
-        options = dict(fl23=self.setup_fl23.isChecked(), sound=self.setup_sound.isChecked(),
-            vertical=self.setup_vertical.isChecked(), plugin=self.setup_plugin.isChecked(),
-            exiftool=str(tool), looks=[] if self.setup_presets.isChecked() else looks,
-            preset_pack=presets.PACK if self.setup_presets.isChecked() else None)
-        return dict(self.common(), workspace=root, options=options)
 
-    def home_page(self):
-        layout = self.page('원클릭 설치', '룩 6종, FL2／FL3, 전자 셔터음, 세로 표시 저장 스위치를 한 번에 설치합니다. 안내에 따라 전원을 완전히 끄고 다시 켠 뒤에는 같은 버튼이 로드만 확인합니다. 슬롯별로 설치할 필요가 없습니다.')
-        self.setup_presets = W.QCheckBox('내장 룩 6종 설치(커스텀 1–6을 교체, 기존 크리에이티브 룩은 유지)')
-        self.setup_presets.setChecked(True)
-        self.setup_fl23 = W.QCheckBox('FL2／FL3 활성화'); self.setup_fl23.setChecked(True)
-        self.setup_sound = W.QCheckBox('Sony 네이티브 전자 셔터음 활성화'); self.setup_sound.setChecked(True)
-        self.setup_vertical = W.QCheckBox('세로 촬영 정보 표시를 켬으로 저장(재시작 후 자동 적용)'); self.setup_vertical.setChecked(True)
-        self.setup_plugin = W.QCheckBox('Lightroom 자동 인식 플러그인 설치(Lightroom 필요)')
-        prior_path=Path(self.settings.get('setup_work',''),'setup.private.json')
-        prior=json.loads(prior_path.read_text(encoding='utf-8')) if prior_path.is_file() else {}
-        if prior and prior.get('phase')!='COMPLETE':
-            options=prior['options']
-            self.setup_presets.setChecked(options.get('preset_pack') == presets.PACK)
-            for box,key in ((self.setup_fl23,'fl23'),(self.setup_sound,'sound'),(self.setup_vertical,'vertical'),(self.setup_plugin,'plugin')):
-                box.setChecked(bool(options.get(key,key!='plugin')))
-            for box in (self.setup_presets,self.setup_fl23,self.setup_sound,self.setup_vertical,self.setup_plugin):box.setEnabled(False)
+    def install_guide_page(self):
+        from .installguide import InstallGuide
+        layout=self.page('설치 마법사',f'아래 단계를 따라 {VERSION} 설치를 완료하세요. 드라이버가 이미 설치되었거나 신뢰 설정이 끝난 카메라는 바로 다음 단계로 넘어가도 됩니다.')
+        layout.parentWidget().parentWidget().layout().setContentsMargins(28,22,28,20)
+        self.install_guide=InstallGuide(self);layout.addWidget(self.install_guide,0,QtCore.Qt.AlignTop);layout.addStretch()
 
-        self.setup_note=W.QLabel('설치가 아직 끝나지 않았습니다. "설치 계속"을 누르고 팝업에 따라 다음 단계를 진행하세요. 전원 차단이 필요한 경우에도 USB를 다시 연결한 뒤 이 버튼을 누르세요.')
-        self.setup_note.setWordWrap(True)
-        self.setup_note.setVisible(bool(prior) and prior.get('phase')!='COMPLETE')
-        layout.addWidget(self.setup_note)
-        layout.addWidget(self.setup_presets)
-        self.setup_preset_summary = W.QLabel(presets.SUMMARY)
-        self.setup_preset_summary.setWordWrap(True)
-        if prior and prior.get('phase')!='COMPLETE':
-            names = ['%s %s' % (r['slot'], r.get('name', Path(r['path']).stem)) for r in prior['options'].get('looks', [])]
-            self.setup_preset_summary.setText('이번에 저장된 룩: ' + (' · '.join(names) if names else '룩을 선택하지 않아 6종을 추가하지 않습니다'))
-        else:
-            self.setup_preset_summary.setEnabled(self.setup_presets.isChecked())
-            self.setup_presets.toggled.connect(self.setup_preset_summary.setEnabled)
-        layout.addWidget(self.setup_preset_summary)
-        for check in (self.setup_fl23, self.setup_sound, self.setup_vertical, self.setup_plugin):layout.addWidget(check)
-        self.setup_button=self.button(layout, '새 원클릭 설치 시작' if prior.get('phase')=='COMPLETE' else '설치 계속' if prior else '원클릭 설치',
-                                      'setup_all', self.setup_args, primary=True)
-        self.setup_result_button=W.QPushButton('지난 설치 결과 보기(카메라 연결 안 함)')
-        self.setup_result_button.clicked.connect(self.show_setup_result)
-        self.setup_result_button.setVisible(prior.get('phase')=='COMPLETE')
-        layout.addWidget(self.setup_result_button);self.buttons.append(self.setup_result_button)
-        look_section=self.advanced(layout,'직접 만든 A7Look 파일 사용(먼저 내장 6종 체크 해제)')
-        custom_container = self.setup_custom_container = look_section.parentWidget()
-        custom_container.setEnabled(not self.setup_presets.isChecked() and not (prior and prior.get('phase')!='COMPLETE'))
-        self.setup_presets.toggled.connect(lambda enabled: custom_container.setEnabled(not enabled))
-        form = self.box(look_section, 'A7Look 파일 선택')
-        for slot in range(1, 7):
-            self.field(form, 'setup_look_' + str(slot), '커스텀 ' + str(slot), kind='file', filter='Compiled looks (*.a7look)')
-        compile_button = W.QPushButton('DCP／LUT로 A7Look 생성…')
-        compile_button.clicked.connect(self.compiler_dialog); look_section.addWidget(compile_button); self.buttons.append(compile_button)
-        hint = W.QLabel('공장 초기화, 드라이버 제거, 룩 삭제는 설치 과정에 포함되지 않습니다. 커스텀 사운드는 "전자 셔터음"에서 변환한 뒤 바로 저장하세요. 미리 듣기는 선택입니다.')
-        hint.setWordWrap(True); layout.addWidget(hint); layout.addStretch()
 
-    def drivers_first(self, arguments):
-        """Suggest the connection page before a first one-click install on Windows."""
-        if (sys.platform != 'win32' or self.settings.get('connection_verified')
-                or Path(arguments.get('workspace', ''), 'setup.private.json').is_file()):
-            return True
-        choice = self.ask_drivers_first()
-        if choice == 'drivers':
-            self.nav.setCurrentRow(1)
-        return choice == 'continue'
+    def driver_step_failed(self,action):
+        return action in ('usb_prepare','connect','driver_install')
 
-    def ask_drivers_first(self):
-        box = W.QMessageBox(self)
-        box.setWindowTitle('드라이버를 먼저 설치하는 것을 권장합니다')
-        box.setText('이 컴퓨터는 아직 카메라에 연결된 적이 없습니다. 먼저 "연결 및 드라이버" 페이지에서 "2단계 드라이버 준비 및 연결 테스트"를 누르고, '
-                    '연결 성공을 확인한 뒤 돌아와서 원클릭 설치를 하는 것을 권장합니다.')
-        box.setInformativeText('원클릭 설치도 드라이버 설치를 자동으로 시도하지만, 드라이버가 실패하면 문제 해결이 더 번거롭습니다. '
-                               '드라이버가 계속 설치되지 않으면 해당 페이지의 "Zadig로 드라이버 수동 설치"를 눌러 안내에 따르세요.')
-        go = box.addButton('드라이버 먼저 설치', W.QMessageBox.AcceptRole)
-        box.addButton('바로 원클릭 설치', W.QMessageBox.DestructiveRole)
-        cancel = box.addButton(W.QMessageBox.Cancel)
-        box.setDefaultButton(go)
-        box.exec()
-        return 'drivers' if box.clickedButton() is go else 'cancel' if box.clickedButton() is cancel else 'continue'
 
-    def driver_step_failed(self, action):
-        if action in ('usb_prepare', 'connect', 'driver_install'):
-            return True
-        if action != 'setup_all':
-            return False
-        try:
-            state = json.loads(Path(self.settings.get('setup_work', ''), 'setup.private.json').read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            return False
-        return 'drivers' not in state.get('completed_steps', [])
+    def show_reload_guide(self, *, mode=None):
+        title='신뢰 기록 완료 · 플래싱 전 설정을 계속하세요'if mode=='trust_install'else'읽기와 쓰기 완료 · 전원을 완전히 껐다 켜세요'
+        W.QMessageBox.information(self, title, reloadguide.text(mode=mode))
 
-    def direct_verify_args(self, group, accepted=False):
-        workspace=self.settings.get(group + '_direct_work', '')
-        args={'workspace': workspace, 'accepted': accepted}
-        if group=='factory':args.update(factory_verify=True,factory_preferred=self.text('factory_failed_work'))
-        return args
-
-    def show_setup_result(self):
-        from .completion import archive_error,text
-        path=Path(self.settings.get('setup_work',''),'setup.private.json')
-        if not path.is_file():return
-        state=json.loads(path.read_text(encoding='utf-8'))
-        if state.get('phase')!='COMPLETE':
-            W.QMessageBox.information(self,'설치가 아직 끝나지 않았습니다','홈의 "설치 계속"을 누르고 안내에 따라 남은 단계를 완료하세요.')
-            return
-        if archive_error(state):write_json(path,state)
-        W.QMessageBox.information(self,'설치 완료',text(state))
-
-    def refresh_setup_controls(self):
-        path=Path(self.settings.get('setup_work',''),'setup.private.json')
-        state=json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
-        pending=bool(state) and state.get('phase')!='COMPLETE'
-        self.setup_button.setText('설치 계속' if pending else '새 원클릭 설치 시작' if state else '원클릭 설치')
-        self.setup_result_button.setVisible(state.get('phase')=='COMPLETE')
-        self.setup_note.setVisible(pending)
-        self.setup_custom_container.setEnabled(not pending and not self.setup_presets.isChecked() and self.process is None)
-        if not state:
-            self.setup_preset_summary.setText(presets.SUMMARY)
-            self.setup_preset_summary.setEnabled(self.setup_presets.isChecked())
-        for box in (self.setup_presets,self.setup_fl23,self.setup_sound,self.setup_vertical,self.setup_plugin):
-            box.setEnabled(not pending and self.process is None)
-
-    def clear_installation_state(self, verified=True):
-        # Clear active navigation/resume pointers, not diagnostic evidence or
-        # user source files. A verified factory reset invalidates these plans.
-        # Before verification only the sound records are retired: the restore
-        # has already returned every sound program window to stock.
-        if verified:
-            for key in ('setup_work','fl23_direct_work','look_direct_work',
-                        'look_resume_source','look_job_dir'):
-                self.settings.pop(key,None)
-            self._look_displayed_pending=None
-            self.look_editor.set_operations([])
-            self.fl23_accept.setChecked(False)
-        self.sound_accept.setChecked(False)
-        # The old sound workspace describes the pre-reset camera installation.
-        # Start fresh while retaining its files and the selected source clip.
-        sound=self.work('sound')
-        for key,value in (('sound_work',sound),('sound_backup',sound+'-backup')):
-            self.fields[key].setText(value);self.settings[key]=value
-        write_json(data_root()/'desktop.json',self.settings)
-        self.log.appendPlainText('공장 복원 확인을 통과했습니다. 이전 설치 상태를 지웠습니다. 과거 진단 로그는 보존되며, 새 설치는 처음부터 시작합니다.' if verified else
-                                 '공장 복원 쓰기가 끝났습니다. 이전 사운드 기록은 비활성화되었고(파일은 보존), 이후 사운드 작업은 더 이상 영향을 받지 않습니다.')
-
-    def reload_controls(self, layout, checks):
-        guide = W.QPushButton('전원을 완전히 끄고 다시 켜는 방법은? 자세한 단계 보기')
-        guide.clicked.connect(lambda: self.show_reload_guide())
-        layout.addWidget(guide)
-        self.buttons.append(guide)
-        confirm = W.QCheckBox('USB를 뽑고, 램프가 꺼질 때까지 기다린 뒤 전원을 끄고, 배터리를 최소 1분간 분리했다가 다시 켰습니다.\n확인함: ' + checks)
-        confirm.setToolTip(reloadguide.text())
-        layout.addWidget(confirm)
-        return confirm
-
-    def show_reload_guide(self, *, setup=False, mode=None):
-        title = ('복원이 아직 시작되지 않았습니다. 전원을 차단한 뒤 다시 시도하세요' if mode=='factory_prewrite_temporary' else
-                 '복원이 아직 끝나지 않았습니다. 재시작 후 확인하세요' if mode=='factory_reset' else
-                 '미리 듣기 결과가 기록되었습니다. 전원을 차단해 원래 소리로 복원하세요' if mode=='sound_confirm' else '읽기/쓰기가 끝났습니다. 전원을 완전히 끄고 다시 켜세요')
-        W.QMessageBox.information(self, title, reloadguide.text(setup=setup, mode=mode))
-
-    def show_connection_notice(self):
-        W.QMessageBox.information(self,connectionguide.TITLE,connectionguide.TEXT)
 
     def field(self, form, key, label, *, kind=None, filter='All files (*)', value=''):
         line = W.QLineEdit(str(self.settings.get(key, value)))
@@ -329,7 +352,7 @@ class Window(W.QMainWindow):
         return line
 
     def browse(self, field, kind, filter):
-        if kind == 'folder':
+        if kind in ('folder','directory'):
             path = W.QFileDialog.getExistingDirectory(self, '폴더 선택', field.text())
         elif kind == 'save':
             path = W.QFileDialog.getSaveFileName(self, '파일 저장', field.text(), filter)[0]
@@ -357,14 +380,14 @@ class Window(W.QMainWindow):
         return str(data_root() / 'work' / (datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + label + '-' + uuid.uuid4().hex[:5]))
 
     def connection_page(self):
-        layout = self.page('연결 및 드라이버', '카메라 전원을 켜고 "대용량 저장장치／Mass Storage"를 선택한 뒤, 데이터 전송이 가능한 USB 케이블을 사용하세요. 한 번에 카메라 한 대만 연결하세요.')
+        layout = self.page('USB 연결' if sys.platform=='darwin' else '드라이버 설치 및 USB 연결', '카메라 전원을 켜고 "대용량 저장장치／Mass Storage"를 선택한 뒤, 데이터 전송용 USB 케이블을 사용하세요. 한 번에 카메라 한 대만 연결하세요.')
         form = self.box(layout, 'USB 연결')
         self.driver_identity = W.QComboBox()
         self.driver_identity.addItems(['일반 연결 · 054C:0E8A', '서비스 연결 · 054C:0336'])
-        form.addRow('드라이버 대상', self.driver_identity)
+        form.addRow('연결 ID' if sys.platform=='darwin' else '드라이버 대상', self.driver_identity)
         if sys.platform == 'darwin':
             self.field(form, 'mac_volume', 'macOS 카메라 저장 볼륨', kind='folder', value='/Volumes/')
-        self.button(layout, '카메라 및 드라이버 검사', 'driver_scan', primary=True)
+        self.button(layout, '카메라 감지' if sys.platform=='darwin' else '카메라 및 드라이버 감지', 'driver_scan')
         if sys.platform == 'win32':
             # Manual Zadig installation sits beside the automatic one: many
             # computers where the automatic install fails succeed with it.
@@ -379,133 +402,399 @@ class Window(W.QMainWindow):
             self.buttons.append(zadig)
         else:
             self.button(layout, 'USB 서비스 연결 준비', 'usb_prepare', primary=True)
-        self.button(layout, '선택한 ID의 드라이버만 설치(고급)' if sys.platform == 'win32'
+        self.button(layout, '선택한 ID 드라이버 개별 설치(고급)' if sys.platform == 'win32'
                     else 'USB 접근 확인(macOS는 Zadig 불필요)', 'driver_install',
                     lambda: {'pid': ['0e8a', '0336'][self.driver_identity.currentIndex()]})
         if sys.platform == 'darwin':
             self.button(layout, '선택한 카메라 저장 볼륨 꺼내기', 'mac_unmount', lambda: {'volume': self.text('mac_volume')})
-        self.button(layout, '서비스 연결 테스트(펌웨어 쓰기 없음)', 'connect')
+        self.button(layout, '서비스 연결 테스트(펌웨어 미기록)', 'connect')
         self.button(layout, 'USB 연결 안정성 검사(읽기 전용)', 'usb_stability')
         if sys.platform == 'win32':
-            self.button(layout, '카메라 드라이버 제거, Windows 기본 연결로 복원', 'driver_uninstall',
+            self.button(layout, '카메라 드라이버 제거 및 Windows 기본 연결 복원', 'driver_uninstall',
                         lambda: {'pids': ['0e8a', '0336']})
-        hint = W.QLabel('연결이 끊기면 먼저 전체 로그를 확인하세요. 오류가 나도 다시 플래시하거나 드라이버를 자동 재설치하지 않습니다.')
+        hint = W.QLabel('연결이 끊어지면 먼저 전체 로그를 확인하세요. 오류가 발생해도 자동으로 다시 쓰거나 드라이버를 재설치하지 않습니다.')
         hint.setWordWrap(True)
         layout.addWidget(hint)
         layout.addStretch()
 
     def recovery_page(self):
-        layout = self.page('공장 기능 복원', '이 프로젝트가 수정하는 영역의 공장 2.01 기준 데이터가 내장되어 있습니다. 지원되는 프로젝트 수정을 제거하고, 커스텀 슬롯 6개를 ST 기본값으로 설정하며, 카메라 보정값은 유지합니다. 이전 백업이나 전체 펌웨어 다운로드가 필요 없으며, 이전 레시피는 되찾지 않습니다.')
-        self.factory_button=self.button(layout, '공장 2.01 기능 복원／복원 계속(이전 백업 불필요)', 'direct_factory_reset',
-                    lambda: self.direct_args('factory', mode='factory_reset', factory='builtin'), primary=True)
-        self.factory_status=W.QLabel('복원 쓰기 후에는 반드시 팝업에 따라 재시작한 뒤 다시 연결해 확인해야 합니다. 확인을 통과하기 전에는 복원 완료로 표시하지 않습니다.')
-        self.factory_status.setWordWrap(True);layout.addWidget(self.factory_status)
-        resume_section = self.advanced(layout, '복원 트랜잭션(자동 인식, 수동 선택도 가능)')
-        resume_form = W.QFormLayout()
-        self.field(resume_form, 'factory_failed_work', '복원 트랜잭션 폴더(보통 자동)', kind='folder',
-                   value=self.settings.get('factory_direct_work', ''))
-        resume_section.addLayout(resume_form)
-        self.factory_accept = self.reload_controls(layout, '화면 표시, 촬영 및 재생 정상')
-        self.button(layout, '재시작 후 확인하고 복원 완료(복원 쓰기 후 필수)', 'direct_verify',
-                    lambda: self.direct_verify_args('factory', self.factory_accept.isChecked()))
-        layout.addWidget(W.QLabel('카메라가 여전히 USB 서비스 통신에 진입할 수 있어야 합니다. 이 작업은 Sony 업데이터를 이용한 다운그레이드 재플래시가 아닙니다.'))
-        expert = self.advanced(layout, '전체 공장 2.01 참조 파일 가져오기(고급, 선택)')
-        reference = self.box(expert, '공장 파일')
-        self.field(reference, 'factory_file', 'Sony BODYDATA.DAT', kind='file', filter='Sony firmware (*.DAT *.bin);;All files (*)')
-        self.button(expert, '선택한 공장 파일 준비(카메라 연결 안 함)', 'factory_prepare',
-                    lambda: {'source': self.text('factory_file') or str(data_root() / 'factory-2.01')})
-        self.button(expert, '가져온 전체 공장 파일로 복원', 'direct_factory_reset',
-                    lambda: self.direct_args('factory', mode='factory_reset', factory=str(data_root() / 'factory-2.01')))
-        legacy = self.advanced(layout, '이전 백업으로 과거 상태 되돌리기(선택)')
-        self.backup_recovery_controls(legacy)
+        layout=self.page('원클릭 복구','먼저 버전을 2.00으로 설정한 뒤, 순정 내용 복구 패키지를 수동으로 카드 업데이트하세요.')
+        self.recovery_transport=self.transport_controls(layout,'recovery')
+        self.recovery_transport.usb.setText('USB · 버전 준비')
+        self.recovery_usb_panel=W.QWidget();self.recovery_usb_panel.setObjectName('recoveryUsbPanel')
+        usb=W.QVBoxLayout(self.recovery_usb_panel);usb.setContentsMargins(0,0,0,0);usb.setSpacing(10)
+        self.recovery_usb_controls(usb);layout.addWidget(self.recovery_usb_panel)
+        self.recovery_ssh_panel=W.QWidget();self.recovery_ssh_panel.setObjectName('recoverySshPanel')
+        ssh=W.QVBoxLayout(self.recovery_ssh_panel);ssh.setContentsMargins(0,0,0,0);ssh.setSpacing(10)
+        self.recovery_ssh_controls(ssh);layout.addWidget(self.recovery_ssh_panel)
+        form=self.box(layout,'2. 순정 내용 복구 패키지 생성 · PC 오프라인 처리')
+        self.field(form,'factory_voice_firmware','공식 2.01 BODYDATA.DAT',kind='file',filter='Sony firmware (*.DAT)')
+        self.field(form,'factory_package_output','저장 위치',value=self.work('factory-firmware'),kind='directory')
+        self.button(layout,'순정 내용 복구 패키지 생성','firmware_factory_build',
+            lambda:dict(sony_firmware=self.text('factory_voice_firmware'),workspace=self.text('factory_package_output'),automatic_identity=True),primary=True)
+        download=W.QPushButton('Sony 공식 2.01 펌웨어 다운로드 페이지 열기')
+        from .screenreader import DOWNLOAD_URL
+        download.clicked.connect(lambda:QtGui.QDesktopServices.openUrl(QtCore.QUrl(DOWNLOAD_URL)))
+        layout.addWidget(download);self.buttons.append(download)
+        note=W.QLabel('3. 버전 준비가 끝나고 안내에 따라 재시작한 뒤, 생성된 BODYDATA.DAT를 SD 카드 루트 폴더에 넣고 '
+            '카메라 메뉴에서 수동으로 업데이트하세요. 완료 후 메뉴, 촬영 및 재생을 확인하세요.\n'
+            '복구 패키지는 공식 2.01의 본체 프로그램·리소스·헤더 버전을 유지하며 현재 도구 키로 서명됩니다. '
+            '버전 번호만 바꾸어서는 순정 신뢰가 복원되지 않습니다.')
+        note.setWordWrap(True);layout.addWidget(note)
         layout.addStretch()
-        self.refresh_factory_controls()
+        self.recovery_transport.changed.connect(self.refresh_recovery_transport)
+        self.refresh_recovery_transport();self.refresh_factory_controls()
+
+    def refresh_recovery_transport(self):
+        usb=self.recovery_transport.value()=='usb'
+        self.recovery_usb_panel.setVisible(usb);self.recovery_ssh_panel.setVisible(not usb)
+
+    def advanced_settings_page(self):
+        layout=self.page('고급 설정','연결 설정, USB 버전 번호 변경 및 신뢰 복원. 일반 설치는 "설치 마법사"를 사용하세요.')
+        self.connection_settings_controls(layout)
+        self.advanced_trust_restore_button=self.trust_restore_control(layout)
+        form=self.box(layout,'USB로 버전 번호 변경')
+        self.field(form,'usb_version_target','대상 버전',value='2.00')
+        self.button(layout,'USB로 버전 번호 변경','usb_set_version',
+            lambda:dict(self.common(),workspace=self.work('usb-version'),target_version=self.text('usb_version_target')))
+        note=W.QLabel('버전 정보만 수정하며 프로그램이나 기능은 바꾸지 않습니다. 형식 예: 2.00, 2.01, 3.10. 공식 2.01을 복구하기 전에 2.00으로 설정하세요.')
+        note.setWordWrap(True);layout.addWidget(note);layout.addStretch()
+
+    def recovery_ssh_controls(self,layout):
+        form=self.box(layout,'1. 버전을 2.00으로 설정 · SSH')
+        self.field(form,'factory_version_source','현재 버전',value=VERSION)
+        form.addRow('대상 버전',W.QLabel('2.00'))
+        self.button(layout,'SSH로 버전을 2.00으로 설정','ssh_restore_version',
+            lambda:dict(self.ssh_update_args(),workspace=self.work('version-restore'),source_version=self.text('factory_version_source')),primary=True)
+        settings=W.QPushButton('SSH 연결 설정…');settings.clicked.connect(lambda:self.select_page('advanced'))
+        layout.addWidget(settings);self.buttons.append(settings)
+        self.button(layout,'재시작 후 이번 SSH 버전 준비 확인(선택)','ssh_verify_update',
+            lambda:dict(self.ssh_update_args(),workspace=self.settings.get('factory_version_work','')))
+
+    def recovery_usb_controls(self,layout):
+        note=W.QLabel('1. 카메라를 USB 대용량 저장장치로 연결해 업데이터 버전 정보를 2.00으로 설정합니다. '
+            '이 단계는 2바이트 버전 정보만 수정하며, 본체 프로그램은 이후 카드 업데이트로 복구됩니다.')
+        note.setWordWrap(True);layout.addWidget(note)
+        self.factory_button=W.QPushButton('USB로 버전을 2.00으로 설정')
+        self.factory_button.setObjectName('factoryPrimaryAction');self.factory_button.setProperty('primary',True)
+        self.factory_button.clicked.connect(self.factory_action)
+        layout.addWidget(self.factory_button);self.buttons.append(self.factory_button)
+        self.factory_status=W.QLabel()
+        self.factory_status.setWordWrap(True);layout.addWidget(self.factory_status)
+
+    def factory_state(self):
+        work=self.settings.get('factory_usb_version_work','')
+        path=Path(work,'version-restore.private.json') if work else None
+        try:state=json.loads(path.read_text(encoding='utf-8')) if path and path.is_file() else {}
+        except (OSError,ValueError):state={}
+        return state if isinstance(state,dict) else {}
+
+    def factory_action(self):
+        self.launch('usb_restore_version',dict(self.common(),workspace=self.work('card-recovery-version')))
 
     def refresh_factory_controls(self):
-        work=self.settings.get('factory_direct_work') or self.text('factory_failed_work')
-        path=Path(work,'direct.private.json') if work else None
-        try:state=json.loads(path.read_text(encoding='utf-8')) if path and path.is_file() else {}
-        except (OSError,ValueError):return
-        phase=state.get('phase')
-        if phase=='AWAITING_RELOAD':
-            self.factory_button.setText('재시작 후 확인하고 복원 완료')
-            self.factory_status.setText('복원이 아직 끝나지 않았습니다: 쓰기와 리드백은 끝났습니다. 전원을 차단해 재시작하고 USB를 다시 연결한 뒤 위의 버튼을 눌러 확인하세요.')
-        elif phase in ('LOADED','COMPLETE') and state.get('readonly_after_reload_verified'):
-            self.factory_button.setText('공장 2.01 기능 다시 복원(이전 백업 불필요)')
-            self.factory_status.setText('지난 복원 확인을 통과했습니다. 프로그램, 설정, 로드 상태와 읽기 전용 마운트를 확인했습니다. 현재 기능과 촬영 검수는 카메라 본체를 기준으로 하세요.')
-        elif phase=='NEEDS_REVIEW':
-            from looktool.factoryrecover import connection_failed_before_restore,prewrite_temporary_conflict
-            if prewrite_temporary_conflict(state):
-                self.factory_button.setText('전원 차단 후 복원 재시도(이번에는 아직 쓰지 않음)')
-                self.factory_status.setText('이번 복원은 아직 쓰지 않았으며, 카메라 임시 파일 충돌이 발생했습니다. 팝업에 따라 전원을 완전히 차단하고 USB를 다시 연결한 뒤 위의 버튼을 눌러 재시도하세요. 이전 LUT 기록은 필요 없습니다.')
-                return
-            if connection_failed_before_restore(state):
-                self.factory_button.setText('공장 2.01 기능 복원(지난번에는 시작 전 중단)')
-                self.factory_status.setText('지난번에는 USB 연결 단계에서 중지되어 복원 쓰기가 시작되지 않았습니다. 위의 버튼을 누르고 시스템 인증을 마친 뒤 다시 연결하세요.')
-                return
-            self.factory_button.setText('복원 계속／미완료 트랜잭션 확인')
-            self.factory_status.setText('복원이 아직 끝나지 않았습니다. 미완료 트랜잭션을 계속 처리하세요. 현재 상태가 복원 성공을 의미하지는 않습니다.')
+        state=self.factory_state()
+        if state.get('phase')=='AWAITING_CARD_UPDATE':
+            message='지난 버전 정보 2.00을 리드백했고 USB 읽기와 쓰기가 끝났습니다. 본체 프로그램은 아직 복구되지 않았으니 수동 카드 업데이트를 진행하세요.'
+        elif state.get('phase')=='NEEDS_REVIEW_NO_AUTOMATIC_REPLAY':
+            message='지난 버전 준비가 중단되었으며 기록은 보존되었습니다. 먼저 로그를 확인하고 결과가 불확실한 쓰기를 반복하지 마세요.'
+        else:
+            message='버전 준비를 마친 뒤 안내에 따라 전원을 완전히 껐다 켜고 복구 패키지를 수동으로 카드 업데이트하세요.'
+        self.factory_status.setText(message)
 
-    def backup_recovery_controls(self, layout):
-        form = self.box(layout, '복원 원본')
-        self.field(form, 'restore_backup', '백업 폴더', kind='folder')
-        choose_zip = W.QPushButton('또는 전체 백업 ZIP 선택…')
-        choose_zip.clicked.connect(lambda: self.browse(self.fields['restore_backup'], 'file', 'Backup (*.zip);;All files (*)'))
-        form.addRow('', choose_zip)
-        self.field(form, 'restore_work', '복원 작업 폴더', kind='folder', value=self.work('recovery'))
-        self.button(layout, '선택한 백업 검사(오프라인)', 'backup_inspect', lambda: {'backup': self.text('restore_backup')})
-        auto = W.QPushButton('원클릭 되돌리기: 최초 전체 백업을 찾아서 사용')
-        auto.setObjectName('one_click_restore')
-        auto.clicked.connect(self.one_click_restore)
-        self.buttons.append(auto)
-        layout.addWidget(auto)
-        self.button(layout, '선택한 백업 복원 및 전체 리드백', 'restore', lambda: dict(self.common(),
-            backup=self.text('restore_backup'), workspace=self.text('restore_work')), primary=True)
-        self.recovery_accept = self.reload_controls(layout, '복원 후 화면 표시, 촬영 및 재생 정상')
-        self.button(layout, '이전 백업 복원 후 로드 상태 확인', 'restore_verify', lambda: {
-            'workspace': self.text('restore_work'), 'accepted': self.recovery_accept.isChecked()})
-        note = W.QLabel('카메라가 여전히 서비스 통신에 진입할 수 있어야 합니다. 이 기능은 카메라 본체 백업을 사용하며, 공식 BODYDATA.DAT를 백업으로 플래시하지 않습니다.')
-        note.setWordWrap(True)
-        layout.addWidget(note)
 
-    def fl23_page(self):
-        layout = self.page('FL2 / FL3', '백업을 만들 필요 없이 바로 활성화／제거합니다. 제거는 FL2／FL3의 목록 항목만 끄며, 커스텀 룩에 필요한 공용 색상 코드는 유지합니다. 나중에 다시 활성화할 수 있습니다.')
-        self.button(layout, 'FL2 / FL3 활성화／다시 활성화', 'direct_fl23_enable',
-                    lambda: self.direct_args('fl23', mode='fl23_enable'), primary=True)
-        self.button(layout, '목록에서 FL2 / FL3 제거, 커스텀 룩은 유지', 'direct_fl23_disable',
-                    lambda: self.direct_args('fl23', mode='fl23_disable'))
-        info = W.QLabel('쓰기와 리드백 후 팝업에 따라 전원을 완전히 끄고 다시 켠 뒤, 카메라에서 확인하면 바로 사용할 수 있습니다. 다시 컴퓨터에 연결해 확인할 필요는 없습니다.')
-        info.setWordWrap(True); layout.addWidget(info)
-        diagnostic = self.advanced(layout, '로드 확인(선택 진단, 사용 전제 조건 아님)')
-        self.fl23_accept = self.reload_controls(diagnostic, '메뉴, 촬영 및 재생 정상')
-        self.button(diagnostic, '로드된 버전을 읽기 전용으로 확인(선택)', 'direct_verify',
-                    lambda: self.direct_verify_args('fl23', self.fl23_accept.isChecked()))
+    def firmware_args(self):
+        from looktool import bundle
+        use_custom=self.local_looks.isChecked() and self.local_custom_looks.isChecked()
+        errors=self.firmware_look_editor.errors() if use_custom else []
+        if errors:raise ValueError(' '.join(errors))
+        custom=[{k:v for k,v in row.items() if k!='action'} for row in self.firmware_look_editor.values()] if use_custom else []
+        if custom:bundle.documents(dict(looks=custom),allow_menu_icons=True)
+        return dict(sony_firmware=self.text('firmware_source'),workspace=self.text('firmware_output'),
+                    update_version=self.text('firmware_update_version'),
+                    fl23=self.local_fl23.isChecked(),whitebalance=self.local_wb.isChecked(),
+                    sound=self.local_sound.isChecked(),ssh=self.local_ssh.isChecked(),
+                    custom_looks=self.local_looks.isChecked(),vertical=self.local_vertical.isChecked(),
+                    precapture=False,voice_cleanup=True,
+                    automatic_identity=True,
+                    looks=custom,custom_sound=self.firmware_sound_args(),
+                    preset_pack=presets.PACK if self.local_looks.isChecked() and self.local_presets.isChecked() else None)
+
+    def firmware_sound_args(self):
+        if not(self.local_sound.isChecked()and self.local_custom_sound.isChecked()):return None
+        electronic=self.firmware_sound_electronic.isChecked()
+        mechanical=self.firmware_sound_mechanical.isChecked()
+        if not(electronic or mechanical):raise ValueError('커스텀 셔터음을 적용할 범위를 하나 이상 선택하세요.')
+        return dict(source=self.text('firmware_sound_source'),start=self.firmware_sound_start.value(),
+                    duration=self.firmware_sound_duration.value(),
+                    selection='both'if electronic and mechanical else'electronic'if electronic else'mechanical')
+
+    def firmware_page(self):
+        layout=self.page('로컬 공식 펌웨어 수정',
+            '펌웨어 저장 위치를 선택하세요. SD 카드 루트 폴더를 바로 지정할 수 있습니다. 생성 후 최초 신뢰와 플래싱 전 설정을 진행한 뒤 수동 카드 업데이트를 실행하세요.')
+        form=self.box(layout,'원본 및 출력')
+        self.field(form,'firmware_source','공식 A7C II 2.01 BODYDATA.DAT',kind='file',filter='Sony firmware (*.DAT);;All files (*)')
+        self.field(form,'firmware_output','저장 위치(SD 카드 선택 가능)',value=self.work('local-firmware'),kind='directory')
+        self.field(form,'firmware_update_version','업데이트 헤더 버전',value=VERSION).setText(VERSION)
+        layout.setSizeConstraint(W.QLayout.SetMinimumSize)
+        page_layout=layout
+        layout=self.card(page_layout,'펌웨어 기능');layout.setSpacing(2)
+        layout.setSizeConstraint(W.QLayout.SetMinimumSize)
+        self.local_fl23=W.QCheckBox('FL2／FL3 포함');self.local_fl23.setChecked(True)
+        self.local_wb=W.QCheckBox('자동 화이트 밸런스(AWB) 최적화 포함');self.local_wb.setChecked(True)
+        self.local_sound=W.QCheckBox('셔터음 및 커스텀 사운드 지원 포함');self.local_sound.setChecked(True)
+        self.local_looks=W.QCheckBox('커스텀 크리에이티브 룩 적용');self.local_looks.setChecked(True)
+        self.local_vertical=W.QCheckBox('세로 표시 리소스 포함');self.local_vertical.setChecked(True)
+        self.local_voice=W.QCheckBox('접근성 음성 오디오 제거 및 음성 가이드 비활성화(필수, 인덱스 유지)')
+        self.local_voice.setChecked(True);self.local_voice.setEnabled(False)
+        self.local_ssh=W.QCheckBox('Sony Imaging Cloud 내장 인터페이스(SSH/API) 포함');self.local_ssh.setChecked(True)
+        self.local_ssh.setToolTip('커스텀 크리에이티브 룩 적용을 먼저 선택해야 합니다.')
+        layout.addWidget(self.local_looks)
+        self.local_looks_panel=W.QFrame();self.local_looks_panel.setProperty('subpanel',True)
+        looks=W.QVBoxLayout(self.local_looks_panel);looks.setContentsMargins(16,12,16,14);looks.setSpacing(10)
+        choices=W.QHBoxLayout();choices.setSpacing(22)
+        self.local_presets=W.QRadioButton('기본 6종 사용')
+        self.local_custom_looks=W.QRadioButton('룩 직접 선택')
+        self.local_look_choices=W.QButtonGroup(self.local_looks_panel)
+        for index,button in enumerate((self.local_presets,self.local_custom_looks)):
+            self.local_look_choices.addButton(button,index);choices.addWidget(button)
+        self.local_presets.setChecked(True);choices.addStretch();looks.addLayout(choices)
+        self.local_default_looks=W.QWidget();default_box=W.QVBoxLayout(self.local_default_looks)
+        default_box.setContentsMargins(0,0,0,0);default_box.setSpacing(6)
+        self.local_preset_summary=W.QLabel('기본으로 다음 6종이 포함되며 슬롯 1–6에 순서대로 적용됩니다:')
+        self.local_preset_summary.setProperty('note',True);default_box.addWidget(self.local_preset_summary)
+        names=W.QGridLayout();names.setHorizontalSpacing(20);names.setVerticalSpacing(5)
+        for index,name in enumerate(presets.NAMES):
+            label=W.QLabel('%d · %s'%(index+1,name));label.setWordWrap(True)
+            label.setObjectName('firmwareDefaultLookName%d'%(index+1))
+            names.addWidget(label,index//2,index%2)
+        names.setColumnStretch(0,1);names.setColumnStretch(1,1);default_box.addLayout(names)
+        looks.addWidget(self.local_default_looks)
+        self.local_custom_looks_panel=W.QWidget();custom_box=W.QVBoxLayout(self.local_custom_looks_panel)
+        custom_box.setContentsMargins(0,0,0,0);custom_box.setSpacing(8)
+        from .lookeditor import LookEditor
+        self.firmware_look_editor=LookEditor(write_only=True,for_firmware=True);custom_box.addWidget(self.firmware_look_editor)
+        custom_note=W.QLabel('룩 파일에 포함된 메뉴 아이콘도 함께 펌웨어에 추가되며, 선택하지 않은 슬롯은 기본 ST를 사용합니다.')
+        custom_note.setWordWrap(True);custom_note.setProperty('note',True);custom_box.addWidget(custom_note)
+        looks.addWidget(self.local_custom_looks_panel)
+        panel_row=W.QHBoxLayout();panel_row.setContentsMargins(48,4,0,8);panel_row.addWidget(self.local_looks_panel)
+        layout.addLayout(panel_row)
+        def refresh_looks():
+            on=self.local_looks.isChecked()
+            self.local_looks_panel.setVisible(on);self.local_looks_panel.setEnabled(on)
+            self.local_default_looks.setVisible(on and self.local_presets.isChecked())
+            self.local_custom_looks_panel.setVisible(on and self.local_custom_looks.isChecked())
+        def custom_changed(checked):
+            self.local_ssh.setEnabled(checked)
+            if not checked:self.local_ssh.setChecked(False)
+            refresh_looks()
+        self.local_looks.toggled.connect(custom_changed)
+        self.local_look_choices.idToggled.connect(lambda _index,_checked:refresh_looks())
+        refresh_looks()
+        for item in (self.local_voice,self.local_fl23,self.local_wb,self.local_sound):layout.addWidget(item)
+        sound_layout=layout
+        self.local_sound_panel=W.QFrame();self.local_sound_panel.setProperty('subpanel',True)
+        sounds=W.QVBoxLayout(self.local_sound_panel);sounds.setContentsMargins(16,12,16,14);sounds.setSpacing(10)
+        sounds.setSizeConstraint(W.QLayout.SetMinimumSize)
+        choices=W.QHBoxLayout();choices.setSpacing(22)
+        self.local_default_sound=W.QRadioButton('기본 소리 사용')
+        self.local_custom_sound=W.QRadioButton('커스텀 소리')
+        self.local_sound_choices=W.QButtonGroup(self.local_sound_panel)
+        for index,button in enumerate((self.local_default_sound,self.local_custom_sound)):
+            self.local_sound_choices.addButton(button,index);choices.addWidget(button)
+        self.local_default_sound.setChecked(True);choices.addStretch();sounds.addLayout(choices)
+        self.firmware_default_sound=W.QLabel('내장된 기본 셔터음을 사용합니다.')
+        self.firmware_default_sound.setProperty('note',True);sounds.addWidget(self.firmware_default_sound)
+        self.firmware_sound_panel=W.QWidget();sound_form=W.QFormLayout(self.firmware_sound_panel)
+        sound_form.setContentsMargins(0,0,0,0);sound_form.setHorizontalSpacing(18);sound_form.setVerticalSpacing(10)
+        sound_form.setFieldGrowthPolicy(W.QFormLayout.AllNonFixedFieldsGrow)
+        sound_form.setSizeConstraint(W.QLayout.SetMinimumSize)
+        self.field(sound_form,'firmware_sound_source','오디오 파일',kind='file',
+            filter='Audio / video (*.wav *.mp3 *.mp4 *.m4a *.flac *.ogg);;All files (*)')
+        sound_form.itemAt(0,W.QFormLayout.FieldRole).layout().setSpacing(10)
+        self.firmware_sound_start=W.QDoubleSpinBox();self.firmware_sound_start.setRange(0,86400)
+        self.firmware_sound_start.setDecimals(3)
+        self.firmware_sound_duration=W.QDoubleSpinBox();self.firmware_sound_duration.setRange(.01,2)
+        self.firmware_sound_duration.setDecimals(3);self.firmware_sound_duration.setValue(.08)
+        timing=W.QHBoxLayout();timing.setSpacing(10);timing.addWidget(W.QLabel('시작점'))
+        timing.addWidget(self.firmware_sound_start);timing.addSpacing(14);timing.addWidget(W.QLabel('길이'))
+        timing.addWidget(self.firmware_sound_duration);timing.addStretch()
+        sound_form.addRow('구간(초)',timing)
+        targets=W.QHBoxLayout();targets.setSpacing(24)
+        self.firmware_sound_electronic=W.QCheckBox('전자 셔터');self.firmware_sound_electronic.setChecked(True)
+        self.firmware_sound_mechanical=W.QCheckBox('기계식 셔터')
+        targets.addWidget(self.firmware_sound_electronic);targets.addWidget(self.firmware_sound_mechanical);targets.addStretch()
+        sound_form.addRow('적용 범위',targets)
+        sound_note=W.QLabel('펌웨어 생성 시 선택한 구간을 자동으로 변환해 함께 포함합니다.');sound_note.setWordWrap(True)
+        sound_form.addRow(sound_note)
+        sounds.addWidget(self.firmware_sound_panel)
+        panel_row=W.QHBoxLayout();panel_row.setContentsMargins(48,4,0,8);panel_row.addWidget(self.local_sound_panel)
+        sound_layout.addLayout(panel_row)
+        def refresh_sound():
+            enabled=self.local_sound.isChecked()
+            self.local_sound_panel.setVisible(enabled)
+            self.firmware_default_sound.setVisible(enabled and self.local_default_sound.isChecked())
+            self.firmware_sound_panel.setVisible(enabled and self.local_custom_sound.isChecked())
+        self.local_sound.toggled.connect(refresh_sound)
+        self.local_sound_choices.idToggled.connect(lambda _index,_checked:refresh_sound());refresh_sound()
+        for item in (self.local_vertical,self.local_ssh):sound_layout.addWidget(item)
+        layout=page_layout
+        self.firmware_config_notice=W.QLabel(reloadguide.PREFLASH_SETTINGS+
+            ' 이미 신뢰가 설정된 본체는 설정만 기록하면 되며, 카드 업데이트 패키지는 순정 설정 마이그레이션을 따르고 업데이트 끝에 별도 설정 스크립트를 실행하지 않습니다. '
+            '세로 표시는 플래싱 전 설정으로 활성화되며 카메라 내부 스위치 메뉴는 추가되지 않습니다.')
+        self.firmware_config_notice.setWordWrap(True);layout.addWidget(self.firmware_config_notice)
+        layout.addSpacing(6)
+        self.button(layout,'로컬 펌웨어 후보 생성(카메라 미접속)','firmware_build',self.firmware_args,primary=True)
         layout.addStretch()
+
+    def trust_page(self):
+        layout=self.page('최초 신뢰','먼저 펌웨어와 SD 카드를 준비하고, 마지막으로 USB를 통해 설정을 기록한 뒤 바로 수동 카드 업데이트를 진행하세요. 이미 신뢰 설정된 본체는 공개키를 다시 설치할 필요 없이 설정만 기록할 수 있습니다.')
+        note=W.QLabel('처음 사용할 때 카메라 공개키를 설치하면 원본 백업이 자동으로 보존됩니다. 이미 신뢰가 설정된 카메라는 바로 플래싱 전 설정을 기록할 수 있습니다.')
+        note.setWordWrap(True);layout.addWidget(note)
+        self.trust_install_button=self.button(layout,'USB로 카메라 공개키 설치','firmware_trust_install',
+            lambda:dict(workspace=self.work('trust-install')),primary=True)
+        self.trust_restore_button=self.trust_restore_control(layout)
+        self.config_group=W.QGroupBox('플래싱 전 설정 기록');config=W.QVBoxLayout(self.config_group)
+        self.config_fl23=W.QCheckBox('FL2／FL3 활성화')
+        self.config_vertical=W.QCheckBox('세로 표시 활성화(카메라 내 스위치 메뉴 없음)')
+        self.config_voice=W.QCheckBox('음성 가이드 및 단축 실행 끄기')
+        for widget in (self.config_fl23,self.config_vertical,self.config_voice):
+            widget.setChecked(True);config.addWidget(widget)
+            widget.toggled.connect(self.refresh_trust_controls)
+        self.config_voice.setEnabled(False)
+        for local,config_box in ((self.local_fl23,self.config_fl23),(self.local_vertical,self.config_vertical)):
+            local.toggled.connect(config_box.setChecked)
+            config_box.toggled.connect(local.setChecked)
+        config_note=W.QLabel('선택 항목은 "펌웨어 생성" 페이지와 일치해야 합니다. 선택한 설정만 기록·저장하며 프로그램은 플래싱하지 않습니다. '
+            f'공식 2.01 또는 기존 3.10／{VERSION}에서의 플래싱 전 준비를 지원합니다. '+reloadguide.PREFLASH_SETTINGS)
+        config_note.setWordWrap(True);config.addWidget(config_note)
+        self.config_install_button=self.button(config,'USB로 선택한 기능 설정 기록','firmware_settings_install',
+            self.feature_settings_args,primary=True)
+        layout.addWidget(self.config_group)
+        self.trust_state=W.QLabel();self.trust_state.setWordWrap(True);layout.addWidget(self.trust_state)
+        self.refresh_trust_controls();layout.addStretch()
+
+    def trust_verify_source(self):
+        return self.settings.get('trust_latest_work')or self.settings.get('trust_install_work','')
+
+    def trust_restore_control(self,layout):
+        button=W.QPushButton('신뢰 복원(순정 공개키 복원)')
+        button.clicked.connect(self.restore_trust)
+        layout.addWidget(button);self.buttons.append(button)
+        return button
+
+    def restore_trust(self):
+        if self.process is not None:return
+        from .trustinstall import STATE
+        source=self.settings.get('trust_install_work','')
+        if not source or not (Path(source)/STATE).is_file():
+            path,_=W.QFileDialog.getOpenFileName(self,'최초 신뢰 기록 선택',source,
+                '최초 신뢰 기록 ('+STATE+')')
+            if not path:return
+            source=str(Path(path).parent)
+        self.launch('firmware_trust_restore',dict(workspace=self.work('trust-restore'),source_workspace=source))
+
+    def remember_trust_install(self,result):
+        from .trustinstall import STATE
+        previous=self.settings.get('trust_install_work','')
+        try:
+            state=json.loads((Path(previous)/STATE).read_text(encoding='utf-8')) if previous else {}
+        except (OSError,ValueError):state={}
+        if not state.get('backup_verified') or state.get('identity')!=result.get('identity'):
+            self.settings['trust_install_work']=result['workspace']
+
+    def feature_settings_args(self):
+        return dict(workspace=self.work('preflash-settings'),fl23=self.config_fl23.isChecked(),
+            vertical=self.config_vertical.isChecked(),voice_cleanup=self.config_voice.isChecked())
+
+    def refresh_trust_controls(self):
+        original=self.settings.get('trust_install_work','');origin=Path(original)
+        try:
+            from .trustinstall import STATE
+            state=json.loads((origin/STATE).read_text(encoding='utf-8')) if original else {}
+            restorable=state.get('mode')=='trust_install' and state.get('backup_verified',False)
+            latest=json.loads((Path(self.trust_verify_source())/STATE).read_text(encoding='utf-8')) if self.trust_verify_source() else {}
+        except (OSError,ValueError):state={};latest={};restorable=False
+        idle=self.process is None
+        self.config_install_button.setEnabled(idle and any(widget.isChecked() for widget in
+            (self.config_fl23,self.config_vertical,self.config_voice)))
+        restored=latest.get('mode')=='trust_restore' and latest.get('phase')in ('AWAITING_RELOAD','LOADED')
+        phase=latest.get('phase',state.get('phase'))
+        unknown=latest.get('write_attempted',state.get('write_attempted',False)) and phase not in ('AWAITING_RELOAD','LOADED')
+        self.trust_install_button.setEnabled(idle and not unknown)
+        self.trust_restore_button.setEnabled(idle)
+        if hasattr(self,'advanced_trust_restore_button'):self.advanced_trust_restore_button.setEnabled(idle)
+        self.trust_state.setText('지난 신뢰 작업이 아직 완료 확인되지 않았습니다. 로그를 확인하고 반복 설치하지 마세요.' if unknown else
+            '지난 작업이 순정 신뢰 복원이었습니다. 이 도구로 생성한 펌웨어를 설치하려면 다시 신뢰를 설정해야 합니다.' if restored else
+            '신뢰 기록이 보존되어 있습니다. 필요할 때 공개키를 다시 설치할 수 있으며, 신뢰 복원을 실행하면 순정 공개키가 복원됩니다.' if restorable else '')
+        if hasattr(self,'install_guide'):self.install_guide.refresh()
+
+
+    def ssh_update_args(self,**values):
+        baseline=self.settings.get('ssh_update_baseline','')
+        public=Path(baseline).parent/'ssh/host-public.json' if baseline else None
+        args=dict(self.common(),workspace=self.work('ssh-update'),
+                    host_public=str(public) if public and public.is_file() else None,bind_ip=self.text('ssh_update_ip'),
+                    client_private=None,previous_look_update=self.settings.get('look_ssh_work'))
+        args.update(values)
+        return args
+
+
+    def connection_settings_controls(self,layout):
+        form=self.box(layout,'SSH · Wi-Fi 연결')
+        self.field(form,'ssh_update_ip','카메라 Wi-Fi IPv4')
+        form.addRow('로그인 정보',W.QLabel('root / A7C2Tools · 포트 2222(자동 로그인)'))
+        self.button(layout,'SSH 연결 테스트','ssh_connect',self.ssh_update_args,primary=True)
+        note=W.QLabel('카메라 펌웨어에 Sony Imaging Cloud 내장 인터페이스(SSH/API)가 포함되어 있어야 합니다. 카메라 Wi-Fi를 켠 뒤 연결하며, Wi-Fi를 끄면 서비스가 자동 종료됩니다.')
+        note.setWordWrap(True);layout.addWidget(note)
+        usb=self.box(layout,'USB · 케이블 연결')
+        usb.addRow(W.QLabel('카메라 전원을 켜고 USB 연결 모드에서 "대용량 저장장치"를 선택하세요.'))
+        row=W.QHBoxLayout();usb.addRow(row)
+        self.button(row,'카메라 및 드라이버 감지','driver_scan')
+        driver=W.QPushButton('USB 연결 도구…' if sys.platform=='darwin' else 'USB 드라이버 설치 및 연결 도구…')
+        driver.clicked.connect(lambda:self.select_page('drivers'));row.addWidget(driver);self.buttons.append(driver)
+
+    def transport_controls(self,layout,key):
+        row=W.QHBoxLayout();row.addWidget(W.QLabel('연결 방식'))
+        choice=TransportChoice(key)
+        row.addWidget(choice);row.addStretch()
+        settings=W.QPushButton('연결 설정…');settings.clicked.connect(lambda:self.select_page('advanced'))
+        row.addWidget(settings);self.buttons.append(settings);layout.addLayout(row)
+        return choice
+
 
     def look_page(self):
         from .lookeditor import LookEditor
-        layout=self.page('커스텀 크리에이티브 룩','이번에 바꿀 슬롯만 필요한 만큼 추가하세요. 추가하지 않은 슬롯은 그대로 유지됩니다. 한 번의 작업으로 룩 쓰기와 ST 기본값 복원을 함께 할 수 있습니다.')
-        self.look_pending=W.QLabel();self.look_pending.setWordWrap(True);layout.addWidget(self.look_pending)
+        layout=self.page('크리에이티브 룩','슬롯, 이름, A7Look 파일을 선택해 일괄 적용합니다. DCP／LUT 변환은 PC에서 수행합니다.')
+        self.look_transport=self.transport_controls(layout,'look')
+        self.look_pending=W.QLabel();self.look_pending.setWordWrap(True);self.look_pending.setProperty('callout',True);layout.addWidget(self.look_pending)
         self.look_editor=LookEditor();layout.addWidget(self.look_editor)
         self.look_button=W.QPushButton('작업 항목을 추가한 뒤 계속');self.look_button.setProperty('primary',True)
         self.look_button.setObjectName('action_direct_looks_import');self.look_button.clicked.connect(self.launch_look_changes)
         layout.addWidget(self.look_button);self.buttons.append(self.look_button)
         tools=W.QHBoxLayout();layout.addLayout(tools)
-        for title,callback in [('내장 DCP／A7Look 짝 라이브러리 열기',self.open_profile_library),('DCP／LUT로 A7Look 생성…',self.compiler_dialog),('LrC 자동 인식 플러그인 설치…',self.plugin_dialog)]:
+        library_title='내장 기본 6종 A7Look 열기' if sys.platform=='win32' else '내장 DCP／A7Look 페어 라이브러리 열기'
+        for title,callback in [(library_title,self.open_profile_library),('DCP／LUT에서 A7Look＋DCP 생성…',self.compiler_dialog),('LrC 자동 인식 플러그인 설치…',self.plugin_dialog)]:
             button=W.QPushButton(title);button.clicked.connect(callback);tools.addWidget(button);self.buttons.append(button)
-        formats=W.QPushButton('LUT 형식 안내: ST / sRGB이며 S-Log3가 아님…')
+        formats=W.QPushButton('LUT 형식 안내: ST / sRGB, S-Log3 아님…')
         formats.clicked.connect(self.show_look_format_guide);layout.addWidget(formats);self.buttons.append(formats)
-        layout.addWidget(W.QLabel('쓰기 페이지에서는 .a7look을 선택합니다. .cube / .dcp는 먼저 위의 도구로 변환하세요. 목록에 있는 슬롯만 변경합니다.'))
-        hint=W.QLabel('한 번의 작업으로 현재 상태 확인, 쓰기, 전체 리드백을 자동으로 합니다. 끝나면 팝업에 따라 전원을 완전히 끄고 다시 켜서 로드하며, 별도로 확인 버튼을 누를 필요가 없습니다.')
-        hint.setWordWrap(True);layout.addWidget(hint)
+        layout.addWidget(W.QLabel('쓰기 페이지에서는 .a7look 파일을 선택하세요. .cube / .dcp는 먼저 위 도구로 변환해야 합니다. 목록에 있는 슬롯만 변경됩니다.'))
+        self.look_help=W.QLabel();self.look_help.setWordWrap(True);layout.addWidget(self.look_help)
+        self.look_verify_button=self.button(layout,'SSH · 재시작 후 지난 룩 업데이트 확인','ssh_verify_update',
+                    lambda:dict(self.ssh_update_args(),workspace=self.settings.get('look_ssh_work','')))
         layout.addStretch()
         self._look_displayed_pending=None;self._look_refreshing=False
         self.look_editor.changed.connect(self.refresh_look_controls)
+        self.look_transport.changed.connect(self.refresh_look_controls)
         self.refresh_look_controls()
 
     def open_profile_library(self):
         from .profilelibrary import location
-        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(location())))
+        folder=location()
+        if not (folder/'catalog.json').is_file():
+            W.QMessageBox.warning(self,'룩 라이브러리 누락','내장 룩 라이브러리를 찾지 못했습니다. 전체 패키지 폴더 구조를 그대로 유지하세요.\n찾은 위치: '+str(folder));return
+        if not QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(folder))):
+            W.QMessageBox.warning(self,'페어 라이브러리 열기 실패','시스템에서 페어 라이브러리 폴더를 열지 못했습니다. 위치:\n'+str(folder))
 
     def look_pending_state(self):
         prior=self.settings.get('look_direct_work')
@@ -519,7 +808,8 @@ class Window(W.QMainWindow):
                 if matches and status.get('phase')=='SUCCEEDED':
                     prior=status['result']['workspace']
                 elif matches and status.get('phase') in ('RUNNING','QUEUED') and self.process is None:
-                    return prior,dict(phase='BACKGROUND_UNCONFIRMED',error='백그라운드 작업이 끝났는지 아직 확인되지 않았습니다. 원래 결과를 기다리거나 로그를 확인하세요. 중복 쓰기는 하지 않습니다.')
+                    return prior,dict(phase='BACKGROUND_UNCONFIRMED',error='백그라운드 작업 종료가 아직 확인되지 않았습니다. 원래 결과를 기다리거나 로그를 확인하고 반복 쓰기하지 마세요.')
+            if Path(prior,'command.private.json').is_file():return None
             if not Path(prior,'direct.private.json').is_file():
                 prior=self.settings.get('look_resume_source')
                 if not prior or not Path(prior,'direct.private.json').is_file():return None
@@ -535,6 +825,18 @@ class Window(W.QMainWindow):
         self._look_refreshing=True
         try:
             pending=self.look_pending_state();busy=self.process is not None
+            self.look_transport.setEnabled(not busy and not pending)
+            if pending:self.look_transport.select('usb')
+            ssh=self.look_transport.value()=='ssh'
+            self.look_verify_button.setVisible(ssh)
+            self.look_help.setText('카메라 핫스팟에 연결한 뒤 바로 적용합니다. 지원 기능과 상태를 자동으로 읽으므로 이전 빌드 기록이 필요 없습니다. 완료 후 안내에 따라 전원을 완전히 껐다 켜서 로드하세요.' if ssh else
+                '한 번의 작업으로 현재 상태 검사, 쓰기, 전체 리드백을 자동으로 수행합니다. 끝나면 팝업 안내에 따라 전원을 완전히 껐다 켜서 로드하며, 별도 확인 버튼은 누를 필요가 없습니다.')
+            if not pending and self.look_transport.value()=='ssh':
+                rows=self.look_editor.values();busy=self.process is not None
+                self.look_pending.hide();self.look_editor.setEnabled(not busy)
+                self.look_button.setText('SSH로 이 %d개 변경 사항 적용'%len(rows) if rows else '작업 항목을 추가한 뒤 계속')
+                self.look_button.setEnabled(bool(rows) and not self.look_editor.errors() and not busy)
+                return
             if pending:
                 prior,state=pending;phase=state.get('phase')
                 token=(prior,phase)
@@ -547,17 +849,17 @@ class Window(W.QMainWindow):
                     self.look_editor.set_operations(operations);self._look_displayed_pending=token
                 self.look_editor.setEnabled(False);self.look_button.setEnabled(not busy)
                 if phase in ('AWAITING_RESOURCE_RELOAD','RESOURCE_RELOAD_VERIFIED') or (phase=='NEEDS_REVIEW' and state.get('forward_name_build',{}).get('stream_install') and 'readonly=-16' in state.get('error','')):
-                    text='지난 작업이 리소스 이어 가기를 기다리고 있으며, 저장된 목록을 그대로 사용합니다.'
+                    text='지난 작업이 리소스 이어받기를 기다리고 있으며 저장된 목록을 그대로 사용합니다.'
                     self.look_button.setText('슬롯 변경 계속')
                 else:
                     from .lookbatch import read_only_failure
                     if read_only_failure(state):
-                        text='지난번에는 쓰기 전에 중지되었고 이전 기록은 보존되었습니다. 목록을 조정한 뒤 다시 시도할 수 있습니다.'
+                        text='지난 작업이 쓰기 전에 중단되었으며 이전 기록은 보존되었습니다. 목록을 조정한 뒤 다시 시도할 수 있습니다.'
                         self.look_editor.setEnabled(not busy)
-                        self.look_button.setText('이번 변경 다시 시도(지난번에는 쓰지 않음)')
+                        self.look_button.setText('이번 변경 재시도(지난번 미기록)')
                         self.look_button.setEnabled(not busy and bool(self.look_editor.values()) and not self.look_editor.errors())
                     else:
-                        text='지난 작업이 아직 끝나지 않았습니다. 원래 작업 기록을 확인하세요. 자동으로 다시 쓰지 않습니다.'
+                        text='지난 작업이 아직 끝나지 않았습니다. 원본 작업 기록을 확인하고 자동으로 다시 쓰지 마세요.'
                         self.look_button.setText('미완료 작업 기록 보기')
                 self.look_pending.setText(text);self.look_pending.show()
             else:
@@ -565,7 +867,7 @@ class Window(W.QMainWindow):
                     self._look_displayed_pending=None;self.look_editor.set_operations([])
                 self.look_pending.hide();self.look_editor.setEnabled(not busy)
                 rows=self.look_editor.values()
-                self.look_button.setText('이 %d개 변경 사항 확인 후 적용'%len(rows) if rows else '작업 항목을 추가한 뒤 계속')
+                self.look_button.setText('이 %d개 변경 사항 확인 및 적용'%len(rows) if rows else '작업 항목을 추가한 뒤 계속')
                 self.look_button.setEnabled(bool(rows) and not self.look_editor.errors() and not busy)
         finally:self._look_refreshing=False
 
@@ -573,6 +875,9 @@ class Window(W.QMainWindow):
         return self.direct_args('look',operations=self.look_editor.values())
 
     def launch_look_changes(self):
+        if not self.look_pending_state() and self.look_transport.value()=='ssh':
+            self.launch('ssh_save_looks',dict(self.ssh_update_args(),workspace=self.work('ssh-look'),operations=self.look_editor.values()))
+            return
         pending=self.look_pending_state()
         if pending:
             prior,state=pending;phase=state.get('phase')
@@ -581,69 +886,124 @@ class Window(W.QMainWindow):
             from .lookbatch import read_only_failure
             if read_only_failure(state):
                 self.launch('direct_looks_import',self.look_batch_args());return
-            W.QMessageBox.warning(self,'지난 작업이 아직 끝나지 않았습니다',state.get('error','원래 기록을 보존하고, 알 수 없는 결과를 확인한 뒤 계속하세요.')+'\n작업 폴더: '+prior)
+            W.QMessageBox.warning(self,'지난 작업이 완료되지 않았습니다',state.get('error','원본 기록을 보존하고 불확실한 결과를 확인한 뒤 계속하세요.')+'\n작업 폴더: '+prior)
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(prior));return
         self.launch('direct_looks_import',self.look_batch_args())
 
-    def vertical_page(self):
-        layout = self.page('세로 표시', '카메라를 세로로 들면 촬영 정보, 아이콘과 레이아웃이 방향에 맞춰 회전합니다. 켜면 네이티브 스위치가 저장되어 전원을 완전히 끄고 다시 켠 뒤 자동으로 적용됩니다. MENU 전체가 회전하는 것은 아닙니다.')
-        form = self.box(layout, '표시 작업')
-        self.field(form, 'vertical_work', '작업 폴더', kind='folder', value=str(data_root() / 'vertical'))
-        args = lambda: dict(self.common(), workspace=self.text('vertical_work'))
-        self.button(layout, '세로 표시 켜기', 'vertical_enable', args, primary=True)
-        self.button(layout, '세로 표시 끄기', 'vertical_disable', args)
-        frame_hint=W.QLabel('켜기는 세로 표시 스위치를 저장하고 현재의 Fn／하위 메뉴 표시 보정을 적용합니다. 끄기는 먼저 세로 표시를 끈 뒤 표시 보정을 되돌립니다. 두 작업 모두 반복해서 덮어쓸 수 있습니다.')
-        frame_hint.setWordWrap(True);layout.addWidget(frame_hint)
-        known=W.QLabel('알려진 표시 문제: 세로 크리에이티브 룩 선택 화면의 테두리가 여전히 두껍고, 눈금은 가로로 표시되지만 주황색 포인터 방향은 아직 수정되지 않았습니다.')
-        known.setWordWrap(True);layout.addWidget(known)
-        hint = W.QLabel('켜기／끄기는 선택한 쓰기와 리드백을 한 번에 마친 뒤, 전원을 완전히 끄고 다시 켜서 로드하라는 팝업을 한 번 띄웁니다. 같은 상태에서 반복해서 눌러도 같은 내용은 다시 쓰지 않습니다.')
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-        layout.addStretch()
 
     def sound_page(self):
-        layout = self.page('전자 셔터음', '별도의 스위치로 전자 셔터 소리 분기를 제어합니다. 오디오를 변환한 뒤 바로 저장할 수 있으며, 임시 미리 듣기는 선택입니다. 쓰기 후 팝업에 따라 전원을 완전히 끄고 다시 켜서 로드합니다.')
-        form = self.box(layout, '사운드 작업 공간')
-        self.field(form, 'sound_work', '작업 폴더', kind='folder', value=str(data_root() / 'sound'))
-        self.field(form, 'sound_backup', '두 번째 백업', kind='folder', value=str(data_root() / 'sound-backup'))
+        layout = self.page('셔터음', 'PC에서 오디오를 가져와 미리 듣고 볼륨을 조절한 뒤 SSH 또는 USB로 카메라에 적용합니다.')
+        self.sound_transport=self.transport_controls(layout,'sound')
+        outer=layout;columns=W.QHBoxLayout();columns.setSpacing(14);outer.addLayout(columns)
+        prepare=self.card(columns,'1 · PC에서 소리 준비',stretch=1);apply=self.card(columns,'2 · 커스텀 소리 적용',stretch=1)
+        for column in (prepare,apply):column.setProperty('fill',True);column.setSpacing(12)
+        layout=prepare
         args = lambda: dict(self.common(), workspace=self.text('sound_work'), backup=self.text('sound_backup'))
-        row = W.QHBoxLayout()
-        layout.addLayout(row)
-        self.button(row, '전자 셔터음 켜기', 'sound_on', args)
-        self.button(row, '전자 셔터음 끄기', 'sound_off', args)
-        media = self.box(layout, '오디오／영상 구간 가져오기')
-        self.field(media, 'sound_source', '사운드 파일', kind='file', filter='Audio / video (*.wav *.mp3 *.mp4 *.m4a *.flac *.ogg);;All files (*)')
+        media = W.QFormLayout();media.setHorizontalSpacing(14);media.setVerticalSpacing(10)
+        media.setFieldGrowthPolicy(W.QFormLayout.AllNonFixedFieldsGrow);layout.addLayout(media)
+        self.field(media, 'sound_source', '오디오 파일', kind='file', filter='Audio / video (*.wav *.mp3 *.mp4 *.m4a *.flac *.ogg);;All files (*)')
+        media.itemAt(0,W.QFormLayout.FieldRole).layout().setSpacing(10)
         self.sound_start = W.QDoubleSpinBox()
         self.sound_start.setRange(0, 86400)
         self.sound_start.setDecimals(3)
-        media.addRow('시작점(초)', self.sound_start)
         self.sound_duration = W.QDoubleSpinBox()
         self.sound_duration.setRange(.01, 2)
         self.sound_duration.setDecimals(3)
-        self.sound_duration.setValue(.5)
-        media.addRow('길이(초)', self.sound_duration)
-        row = W.QHBoxLayout()
+        self.sound_duration.setValue(.08)
+        timing=W.QHBoxLayout();timing.setSpacing(10);timing.addWidget(W.QLabel('시작점'));timing.addWidget(self.sound_start)
+        timing.addSpacing(14);timing.addWidget(W.QLabel('길이'));timing.addWidget(self.sound_duration)
+        media.addRow('구간(초)',timing)
+        row = W.QHBoxLayout();row.setSpacing(12)
         layout.addLayout(row)
-        self.button(row, '선택 구간 변환', 'sound_import', lambda: dict(args(), source=self.text('sound_source'),
+        self.button(row, '선택한 구간 가져오기 및 변환', 'sound_import', lambda: dict(args(), source=self.text('sound_source'),
             start=self.sound_start.value(), duration=self.sound_duration.value(), peak=.4))
-        self.button(row, '카메라에서 임시 미리 듣기', 'sound_audition', args)
-        volume = W.QHBoxLayout()
+        volume = W.QHBoxLayout();volume.setSpacing(12)
         layout.addLayout(volume)
-        self.button(volume, '음량 낮추기 −3 dB', 'sound_volume', lambda: dict(args(), decibels=-3))
-        self.button(volume, '음량 높이기 +3 dB', 'sound_volume', lambda: dict(args(), decibels=3))
-        self.button(volume, '변환 당시 음량으로 되돌리기', 'sound_volume', lambda: dict(args(), reset=True))
-        volume_hint=W.QLabel('먼저 구간을 변환한 뒤 음량을 조절하세요. 컴퓨터의 오디오만 처리하며 카메라에 연결하지 않습니다. 음량 상한에 도달하면 클리핑을 막기 위해 자동으로 제한하며, 저장 시에는 조정한 소리를 사용합니다. 다시 변환하면 음량이 초기화됩니다.')
-        volume_hint.setWordWrap(True);layout.addWidget(volume_hint)
-        self.button(layout, '현재 커스텀 사운드 저장', 'sound_install', args, primary=True)
-        hint=W.QLabel('변환에 성공하면 바로 저장할 수 있습니다. 작업 공간을 자동으로 만들고 전자 셔터음 지원을 준비하므로, 먼저 켜거나 이전 작업과 연결할 필요가 없습니다. 미리 듣기는 선택이며, 모든 쓰기가 끝나면 팝업에 따라 한 번에 전원을 완전히 끄고 다시 켜서 로드합니다.')
+        self.button(volume, '볼륨 낮추기 −3 dB', 'sound_volume', lambda: dict(args(), decibels=-3))
+        self.button(volume, '볼륨 높이기 +3 dB', 'sound_volume', lambda: dict(args(), decibels=3))
+        self.button(layout, '변환 시 볼륨으로 복원', 'sound_volume', lambda: dict(args(), reset=True))
+        preview=W.QHBoxLayout();preview.setSpacing(12);layout.addLayout(preview)
+        play=W.QPushButton('PC에서 미리 듣기');play.clicked.connect(self.preview_sound)
+        preview.addWidget(play);self.buttons.append(play)
+        stop=W.QPushButton('미리 듣기 중지');stop.clicked.connect(self.stop_sound_preview)
+        preview.addWidget(stop);self.buttons.append(stop)
+        self.sound_preview_status=W.QLabel('가져온 뒤 미리 들을 수 있으며, 볼륨 조절은 PC에서만 처리됩니다.')
+        self.sound_preview_status.setWordWrap(True);layout.addWidget(self.sound_preview_status)
+        prepare.addStretch();layout=apply
+        targets=W.QVBoxLayout();targets.setSpacing(8)
+        self.sound_electronic=W.QCheckBox('전자 셔터음에 적용');self.sound_electronic.setChecked(True)
+        self.sound_mechanical=W.QCheckBox('기계식 셔터음에 적용')
+        targets.addWidget(self.sound_electronic);targets.addWidget(self.sound_mechanical);layout.addLayout(targets)
+        save=W.QPushButton('선택한 셔터에 저장');save.setObjectName('saveSelectedSound');save.setProperty('primary',True)
+        save.clicked.connect(self.save_sound);layout.addWidget(save);self.buttons.append(save)
+        hint=W.QLabel('두 항목을 모두 선택하면 동시에 적용됩니다. 저장 시 현재 조절된 소리를 사용하며 선택한 효과음이 켜집니다. 완료 후 안내에 따라 전원을 완전히 껐다 켜세요.')
         hint.setWordWrap(True);layout.addWidget(hint)
-        optional=self.advanced(layout,'미리 듣기 확인 및 복원 기록(선택, 저장에 영향 없음)')
-        self.button(optional, '미리 듣기 정상 확인', 'sound_confirm', lambda: dict(args(), result='correct'))
-        self.button(optional, '전원 차단으로 원래 소리 복원됨, 복원 완료 기록', 'sound_confirm_recovery', args)
-        self.sound_accept = self.reload_controls(layout, '소리 정상, 촬영 및 재생 정상')
-        self.button(layout, '재시작 후 사운드 확인', 'sound_verify', lambda: dict(args(), accepted=self.sound_accept.isChecked()))
-        self.button(layout, '순정 효과음으로 복원', 'sound_restore_sound', args)
+        layout.addSpacing(6)
+        heading=W.QLabel('독립 스위치 · 저장된 소리 유지');heading.setProperty('section',True);layout.addWidget(heading)
+        switches=W.QFormLayout();switches.setHorizontalSpacing(14);switches.setVerticalSpacing(8)
+        switches.setFieldGrowthPolicy(W.QFormLayout.AllNonFixedFieldsGrow);layout.addLayout(switches)
+        for selection,label in (('electronic','전자'),('mechanical','기계식')):
+            row=W.QHBoxLayout();row.setSpacing(12)
+            for enabled,title in ((True,'켜기'),(False,'끄기')):
+                button=W.QPushButton(title)
+                button.setObjectName('switch_'+selection+'_'+('on' if enabled else 'off'))
+                button.setToolTip(label+' 셔터음 '+title)
+                button.clicked.connect(lambda checked=False,selection=selection,enabled=enabled:self.switch_sound(selection,enabled))
+                row.addWidget(button);self.buttons.append(button)
+            switches.addRow(label+' 셔터',row)
+        note=W.QLabel('기계식 셔터 스위치는 스피커 효과음만 제어하며, 기계 구조 자체의 소리는 그대로 납니다.')
+        note.setWordWrap(True);layout.addWidget(note)
+        apply.addStretch();layout=outer
+        optional=self.advanced(layout,'USB 고급 도구')
+        optional.parentWidget().setObjectName('soundUsbTools')
+        # Keep existing workspace paths internally; no manual record controls.
+        for key,default in (('sound_work',data_root()/'sound'),('sound_backup',data_root()/'sound-backup')):
+            field=W.QLineEdit(str(self.settings.get(key,default)),self)
+            field.setObjectName(key);field.hide();self.fields[key]=field
+        self.button(optional,'USB · 카메라 내 임시 미리 듣기','sound_audition',args)
+        self.button(optional, 'USB · 순정 셔터음 복원', 'sound_restore_sound', args)
         layout.addStretch()
+
+    def sound_selection(self):
+        electronic,mechanical=self.sound_electronic.isChecked(),self.sound_mechanical.isChecked()
+        if not (electronic or mechanical):raise ValueError('적용할 셔터음을 하나 이상 선택하세요.')
+        return 'both' if electronic and mechanical else 'electronic' if electronic else 'mechanical'
+
+    def save_sound(self):
+        try:selection=self.sound_selection()
+        except ValueError as exc:
+            W.QMessageBox.information(self,'적용 범위 선택',str(exc));return
+        if self.sound_transport.value()=='ssh':
+            self.launch('ssh_sound_custom',dict(self.ssh_update_args(),workspace=self.work('ssh-sound'),
+                sound_workspace=self.text('sound_work'),selection=selection))
+        else:
+            self.launch('sound_install',dict(self.common(),workspace=self.text('sound_work'),
+                backup=self.text('sound_backup'),sound_target=selection))
+
+    def switch_sound(self,selection,enabled):
+        if self.sound_transport.value()=='ssh':
+            self.launch('ssh_sound_switch',dict(self.ssh_update_args(),workspace=self.work('ssh-sound'),selection=selection,enabled=enabled))
+        else:
+            action=('sound_mechanical_' if selection=='mechanical' else 'sound_')+('on' if enabled else 'off')
+            self.launch(action,dict(self.common(),workspace=self.text('sound_work')))
+
+
+    def stop_sound_preview(self):
+        if hasattr(self,'sound_player'):self.sound_player.stop()
+
+    def preview_sound(self):
+        from .actions.sound import converted_file
+        try:path=converted_file(self.text('sound_work'),'preview.private.wav')
+        except (ValueError,OSError,KeyError) as exc:
+            W.QMessageBox.information(self,'먼저 소리를 준비하세요',str(exc));return
+        from PySide6.QtMultimedia import QAudioOutput,QMediaPlayer
+        if not hasattr(self,'sound_player'):
+            self.sound_player=QMediaPlayer(self);self.sound_output=QAudioOutput(self)
+            self.sound_output.setVolume(1);self.sound_player.setAudioOutput(self.sound_output)
+            self.sound_player.errorOccurred.connect(lambda *args:self.sound_preview_status.setText('PC 미리 듣기 실패: '+self.sound_player.errorString()))
+        self.sound_player.stop();self.sound_player.setSource(QtCore.QUrl.fromLocalFile(str(path)))
+        self.sound_player.play();self.sound_preview_status.setText('PC에서 현재 소리를 재생하고 있습니다.')
+
 
     def show_zadig_guide(self):
         from .zadigguide import TITLE, TEXT, URL
@@ -667,159 +1027,191 @@ class Window(W.QMainWindow):
 
     def compiler_dialog(self):
         dialog = W.QDialog(self)
-        dialog.setWindowTitle('A7Look 생성')
-        dialog.resize(760, 370)
+        dialog.setWindowTitle('A7Look ＋ DCP 생성')
+        dialog.resize(820, 760)
         layout = W.QVBoxLayout(dialog)
-        hint = W.QLabel('CUBE: 입력은 반드시 Sony ST / sRGB, 출력은 sRGB여야 합니다. S-Log3 / S-Gamut3.Cine이나 기타 Log LUT는 바로 사용할 수 없습니다.\nDCP: 오프라인 해석과 피팅이 내장되어 있어 Lightroom, 플러그인, 네트워크가 필요 없습니다. LookTable／톤 커브를 변환하며, 카메라 내 결과는 피팅 근사치입니다. 이 도구는 .a7look만 생성하고 카메라에 쓰지 않습니다.')
+        hint = W.QLabel('같은 이름의 A7Look과 DCP를 함께 출력합니다. CUBE는 주요 Log, 광색역 및 PQ／HLG 등 입력 커브／색역과 출력 인코딩을 선택할 수 있으며, DCP는 원본 참조 색상을 유지합니다.\n파일명 자동 인식은 제안일 뿐이므로 LUT 제작자 안내에 따라 확인하세요. M4 호환 항목은 근사 테이블을 사용하며, 최종 결과는 SDR 사진 룩용으로 카메라 영상 Log를 켜지 않습니다. 파일만 생성하며 카메라에는 쓰지 않습니다.')
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        help_button=W.QPushButton('어떤 형식과 색 공간을 지원하나요? 전체 안내 보기…')
+        help_button=W.QPushButton('지원 형식과 색공간 전체 안내 보기…')
         help_button.clicked.connect(self.show_look_format_guide);layout.addWidget(help_button)
         form = self.box(layout, '원본 파일 및 출력')
         self.field(form, 'compile_source', 'DCP / CUBE', kind='file', filter='Reference (*.dcp *.cube)')
         self.field(form, 'compile_name', '룩 이름')
-        self.field(form, 'compile_output', '출력 A7Look', kind='save', filter='A7Look (*.a7look)')
-        self.field(form, 'compile_model', '응답 파일', kind='file', filter='Response (*.npz)',
-                   value=str(ROOT / 'calibration/a7c2-2.01.virtual.npz'))
+        from looktool import lutspaces
+        spaces=lutspaces.options()
+        input_space=W.QComboBox();output_space=W.QComboBox()
+        for row in spaces['inputs']:input_space.addItem(row['label'],row['key'])
+        input_space.addItem('직접 준비한 ST → LUT 입력 bridge CUBE','custom')
+        for row in spaces['outputs']:output_space.addItem(row['label'],row['key'])
+        form.addRow('CUBE 입력 공간',input_space);form.addRow('CUBE 출력 공간',output_space)
+        self.field(form,'compile_input_bridge','사용자 지정 bridge(고급)',kind='file',filter='CUBE (*.cube)')
+        self.fields['compile_input_bridge'].setEnabled(False)
+        input_space.currentIndexChanged.connect(lambda *_:self.fields['compile_input_bridge'].setEnabled(input_space.currentData()=='custom'))
+        identify=W.QPushButton('파일명／TITLE에서 추천 읽기(직접 확인 필요)')
+        def suggest_space():
+            try:
+                suggestion=lutspaces.suggest(Path(self.text('compile_source')))
+                index=input_space.findData(suggestion['input_space'])
+                if index>=0:input_space.setCurrentIndex(index)
+                index=output_space.findData(suggestion['output_space'])
+                if index>=0:output_space.setCurrentIndex(index)
+            except (OSError,ValueError)as error:W.QMessageBox.information(dialog,'추천을 읽지 못했습니다',str(error))
+        identify.clicked.connect(suggest_space);form.addRow('',identify)
+        self.field(form, 'compile_icon', '메뉴 아이콘(선택)')
+        self.fields['compile_icon'].setMaxLength(4)
+        self.fields['compile_icon'].setPlaceholderText('자동 매칭 또는 1–4자 입력(예: F400, 5213, RN)')
+        include_icon=W.QCheckBox('아이콘 포함(카메라 내 API／SSH／펌웨어 생성용)')
+        include_icon.setChecked(True);form.addRow('',include_icon)
+        include_icon.toggled.connect(self.fields['compile_icon'].setEnabled)
+        compatibility=W.QLabel('전체 이름을 사용하며 알려진 룩은 자동으로 아이콘이 매칭됩니다. USB 직접 가져오기 시에는 "아이콘 포함"을 해제하세요.')
+        compatibility.setWordWrap(True);form.addRow('',compatibility)
+        from looktool.looklabels import lookup
+        preview=W.QLabel();preview.setMinimumHeight(82);preview.setAlignment(QtCore.Qt.AlignCenter)
+        form.addRow('아이콘 미리 보기',preview)
+        def update_icon_preview(*_):
+            if not include_icon.isChecked():preview.clear();preview.setText('전체 이름과 색상 데이터만 생성합니다');return
+            text=self.text('compile_icon')
+            if not text:preview.clear();preview.setText('사용자 지정 아이콘 약어를 입력하세요');return
+            from looktool import iconfile
+            try:pixels=iconfile.mask(iconfile.from_text(text))
+            except (ValueError,OSError) as error:preview.clear();preview.setText(str(error));return
+            image=QtGui.QImage(pixels,26,19,26,QtGui.QImage.Format_Grayscale8).copy()
+            preview.setPixmap(QtGui.QPixmap.fromImage(image).scaled(104,76,QtCore.Qt.KeepAspectRatio,QtCore.Qt.FastTransformation))
+        include_icon.toggled.connect(update_icon_preview)
+        self.fields['compile_icon'].textChanged.connect(update_icon_preview)
+        last_auto=dict(name='',icon='')
+        def suggest_icon(*_):
+            row=lookup(self.text('compile_name'));text=row['icon_text'] if row else 'LUT'
+            if self.text('compile_icon') in ('',last_auto['icon']):self.fields['compile_icon'].setText(text)
+            last_auto['icon']=text
+        def suggest_name(*_):
+            row=lookup(self.text('compile_source'))
+            if row and self.text('compile_name') in ('',last_auto['name']):self.fields['compile_name'].setText(row['name'])
+            last_auto['name']=row['name'] if row else ''
+            suggest_icon()
+        self.fields['compile_source'].textChanged.connect(suggest_name)
+        self.fields['compile_name'].textChanged.connect(suggest_icon)
+        suggest_name()
+        update_icon_preview()
+        self.field(form, 'compile_output', '출력 A7Look(같은 이름의 DCP 함께 생성)', kind='save', filter='A7Look (*.a7look)')
+        self.field(form, 'compile_hybrid_response', 'C2 Hybrid 응답 파일', kind='file', filter='Response (*.json)',
+                   value=str(ROOT / 'src/looks/looktool/r5fit/data/response.json'))
         run = W.QPushButton('생성 시작')
         run.clicked.connect(lambda: (dialog.accept(), self.launch('compile_look', {
             'source': self.text('compile_source'), 'name': self.text('compile_name'),
-            'output': self.text('compile_output'), 'model': self.text('compile_model'),
-            'input_space': 'sony-st-srgb', 'passes': 3})))
+            'output': self.text('compile_output'), 'model': self.text('compile_hybrid_response'),
+            'include_menu_icon':include_icon.isChecked(),'menu_icon_text':self.text('compile_icon'),
+            'input_space': input_space.currentData(),'output_space':output_space.currentData(),
+            'bridge':self.text('compile_input_bridge')if input_space.currentData()=='custom'else None, 'passes': 12})))
         layout.addWidget(run)
         dialog.exec()
 
     def plugin_dialog(self):
         self.launch('plugin_install', {})
 
-    def one_click_restore(self):
-        roots = [str(data_root() / 'backups'), str(data_root() / 'initial-checkpoints')]
-        for key in ('fl23_backup', 'look_backup', 'restore_backup'):
-            if key in self.fields and self.text(key):
-                roots.append(self.text(key))
-        self.fields['restore_work'].setText(self.work('recovery'))
-        self.launch('restore_auto', dict(self.common(), roots=roots, workspace=self.text('restore_work')))
 
     def launch(self, action, arguments):
         if self.process is not None:
             return
-        factory_finished = False
-        if action == 'setup_all' and not self.drivers_first(arguments):
-            return
-        if action=='direct_looks_import' and arguments.get('failed_workspace'):
-            action='direct_resume_looks'
-        if action=='direct_looks_import':
+        if action in ('firmware_build','firmware_factory_build'):
+            source=str(arguments.get('sony_firmware')or'').strip()
+            if not source or not Path(source).is_file():
+                W.QMessageBox.information(self,'로컬 펌웨어를 선택하세요','먼저 PC에 있는 공식 A7C II 2.01 BODYDATA.DAT를 선택한 뒤 펌웨어를 생성하세요.')
+                return False
+            arguments=dict(arguments,sony_firmware=source)
+        if action=='firmware_build' and not (hasattr(self,'install_guide')and self.install_guide.pending=='firmware_build'):
+            W.QMessageBox.information(self,'카드 업데이트 전에 설정을 먼저 기록하세요',
+                '생성은 PC 파일만 처리합니다. '+reloadguide.PREFLASH_SETTINGS+
+                ' 이미 신뢰가 설정된 본체는 공개키를 다시 설치할 필요가 없으며, 업데이트 끝에 별도 설정 스크립트를 실행하지 않습니다.')
+        if action=='firmware_trust_prepare':
+            from .firmwaretrust import validate
+            try:validate(arguments)
+            except (ValueError,OSError) as exc:
+                W.QMessageBox.information(self,'오프라인 준비 원본을 확인하세요',str(exc));return
+        if action in ('firmware_trust_install','firmware_trust_verify','firmware_trust_restore'):
+            from .trustinstall import validate_request
+            try:validate_request(action,arguments)
+            except (ValueError,OSError,KeyError) as exc:
+                W.QMessageBox.information(self,'설치 기록을 확인하세요',str(exc));return
+        if action=='ssh_verify_update' and not any(Path(arguments.get('workspace',''),n).is_file()for n in ('update.private.json','command.private.json')):
+            W.QMessageBox.information(self,'확인할 업데이트가 없습니다','먼저 이번 SSH 업데이트를 완료한 뒤 전원을 완전히 껐다 켜고 확인하세요.');return
+        if action=='ssh_sound_custom':
             try:
-                from .worker import setup_runtime
-                setup_runtime()
-                from .lookbatch import options
-                chosen=options(arguments.get('operations',arguments.get('looks',[])))
-                arguments=dict(arguments,operations=chosen['slot_operations'])
-            except (ValueError,OSError,KeyError,TypeError) as exc:
-                W.QMessageBox.warning(self,'작업 목록을 확인하세요',str(exc));return
+                from .actions.sound import converted_file
+                converted_file(arguments['sound_workspace'])
+            except (ValueError,OSError,KeyError) as exc:
+                W.QMessageBox.information(self,'먼저 소리를 준비하세요',str(exc));return
         if action == 'sound_audition':
             from .actions.sound import has_conversion
             try:
                 ready = has_conversion(arguments['workspace'])
             except (ValueError, OSError, KeyError) as exc:
-                W.QMessageBox.warning(self, '사운드 작업 공간을 확인해야 합니다', str(exc));return
+                W.QMessageBox.warning(self, '사운드 작업 폴더 확인 필요', str(exc));return
             if not ready:
-                W.QMessageBox.information(self, '먼저 구간을 변환하세요', '아직 변환된 사운드가 없습니다. 먼저 사운드 파일을 선택하고 시작점과 길이를 설정한 뒤 「선택 구간 변환」을 누르고, 성공하면 미리 들어 보세요.');return
-        if action == 'restore_verify' and not Path(arguments.get('workspace', ''), 'rollback.private.json').is_file():
-            # This button checks a backup restore only. A built-in or firmware
-            # file restore is checked by the factory verification button.
-            answer = W.QMessageBox.question(self, '여기에는 이전 백업 복원 기록이 없습니다',
-                '"이전 백업 복원 후 로드 상태 확인"은 "이전 백업으로 과거 상태 되돌리기"에만 사용합니다.\n'
-                '내장 공장 기준이나 펌웨어 파일로 복원한 뒤에는 "재시작 후 확인하고 복원 완료"를 눌러야 합니다.\n지금 공장 복원 확인으로 바꿀까요?',
-                W.QMessageBox.Yes | W.QMessageBox.Cancel, W.QMessageBox.Yes)
-            if answer != W.QMessageBox.Yes:
-                return
-            action, arguments = 'direct_verify', self.direct_verify_args('factory', bool(arguments.get('accepted')))
-        if action == 'direct_factory_reset':
-            # A failed fresh attempt must not hide the original interrupted
-            # transaction. Resolve the explicitly selected evidence locally,
-            # before the power/write confirmation and before any USB access.
-            from .worker import setup_runtime
-            setup_runtime()
-            from looktool.factoryrecover import pending, FINISHED
-            try:
-                found = pending(data_root() / 'work', self.text('factory_failed_work'))
-            except (ValueError, OSError):
-                found = None  # Records are evidence only; the worker re-plans.
-            if found:
-                # A finished restore is verified first; the worker re-plans
-                # from current bytes if the camera changed since then.
-                original, prior = found
-                factory_finished = prior['phase'] in FINISHED
-                action = 'direct_resume_factory'
-                arguments = dict(arguments, failed_workspace=str(original), accepted=self.factory_accept.isChecked())
+                W.QMessageBox.information(self, '먼저 구간을 변환하세요', '변환된 소리가 아직 없습니다. 먼저 오디오 파일을 선택해 시작점과 길이를 설정하고 "선택한 구간 가져오기 및 변환"을 누른 뒤 성공하면 미리 듣기를 진행하세요.');return
         if action == 'driver_uninstall':
             answer = W.QMessageBox.question(self, '카메라 드라이버 제거',
-                'Sony 054C:0E8A／0336의 서드파티 드라이버를 백업한 뒤 제거하여 Windows가 카메라를 다시 인식하게 합니다.\n'
+                'Sony 054C:0E8A／0336의 서드파티 드라이버를 백업 후 제거해 Windows가 카메라를 다시 인식하도록 합니다.\n'
                 '완료 후 USB를 뽑았다 다시 꽂고 대용량 저장장치 모드를 다시 선택해야 할 수 있습니다. 이 작업은 카메라 펌웨어를 수정하지 않습니다.\n지금 제거할까요?',
                 W.QMessageBox.Yes | W.QMessageBox.Cancel, W.QMessageBox.Cancel)
             if answer != W.QMessageBox.Yes:
                 return
         writing = action in jobs.POWER_ACTIONS
         if writing:
-            target = (('홈에서 체크한 기능; 커스텀 1–6 교체: ' + presets.SUMMARY if arguments.get('options', {}).get('preset_pack') else '홈에서 체크한 기능과 선택한 A7Look 슬롯') if action == 'setup_all' else
-                      '연결된 카메라 본체의 가장 오래된 사용 가능한 전체 백업을 자동 선택' if action == 'restore_auto' else
-                      arguments.get('backup') if action == 'restore' else arguments.get('look') or arguments.get('workspace'))
-            if action in jobs.DIRECT_ACTIONS:
-                target = ('; '.join('커스텀 %s → %s' % (r['slot'], 'ST 기본값으로 복원' if r['action']=='restore' else '쓰기 '+r['name']) for r in arguments.get('operations', []))
-                          if action == 'direct_looks_import' else
-                          '이름이 이미 기록된 룩 설치 계속: '+arguments.get('failed_workspace','') if action=='direct_resume_looks' else
-                          ('지난 복원 확인. 카메라 내용이 바뀌었다면 현재 바이트 기준으로 다시 복원: ' if factory_finished else
-                           '이름／설정 복원 마저 완료: ') + arguments.get('failed_workspace', '') if action == 'direct_resume_factory' else
-                          '세로 표시＋Fn／하위 메뉴 프레임 선 보정' if action=='vertical_enable' else
-                          '세로 표시 끄기 및 프레임 선 보정 되돌리기' if action=='vertical_disable' else
-                          '공장 2.01 기능' if action == 'direct_factory_reset' else
-                          'FL2／FL3: 활성화' if action == 'direct_fl23_enable' else
-                          'FL2／FL3: 목록에서 제거' if action == 'direct_fl23_disable' else
-                          '커스텀 %s: %s' % (arguments.get('slot'), 'ST 기본값' if action == 'direct_slot_default'
-                                           else arguments.get('name') or Path(arguments.get('look', '')).stem))
-            scope = ('목록의 쓰기와 복원을 한 번에 적용하며, 추가하지 않은 슬롯은 그대로 유지됩니다. FL23, 사운드, 세로 표시는 유지됩니다. 쓰기와 리드백이 끝나면 전원을 완전히 끄고 다시 켜라는 안내를 한 번에 표시합니다.\n' if action=='direct_looks_import' else
-                     '드라이버를 자동으로 준비하고 홈에서 체크한 기능을 설치합니다. 전원을 완전히 끄고 다시 켜는 것은 안내에 따라 직접 해야 합니다. 결과가 불분명하면 중지하며, 자동으로 다시 플래시하지 않습니다.\n' if action == 'setup_all' else
-                     '먼저 읽기 전용으로 확인합니다. 카메라 내용이 바뀐 경우에만 현재 바이트 기준으로 쓰며, 이미 공장 상태와 같은 내용은 다시 쓰지 않습니다.\n' if action == 'direct_resume_factory' and factory_finished else
-                     '현재 바이트를 기준으로 미완료 단계를 이어 가며, 이미 복원된 내용은 다시 쓰지 않습니다. 원래 실패한 트랜잭션은 보존되며, 결과가 불분명하면 먼저 보고서를 읽어 확인합니다.\n' if action == 'direct_resume_factory' else
-                     '프로젝트의 프로그램 수정을 제거하고 커스텀 슬롯 6개를 ST 기본값으로 설정합니다. 이전 레시피는 되찾지 않습니다. 먼저 카메라에서 ST를 선택하세요.\n' if action == 'direct_factory_reset' else
-                     'FL2／FL3 목록 항목만 끄며, LUT와 공용 코드는 유지합니다. 먼저 카메라에서 ST를 선택하세요.\n' if action == 'direct_fl23_disable' else
-                     '선택한 커스텀 슬롯을 ST 기본값으로 설정하고 다른 슬롯은 유지합니다.\n' if action == 'direct_slot_default' else '')
+            target=arguments.get('look')or arguments.get('workspace')or''
+            if action=='direct_looks_import':
+                target='; '.join('커스텀 %s → %s'%(r['slot'],'ST 기본값 복원'if r['action']=='restore'else'쓰기 '+r['name'])for r in arguments.get('operations',[]))
+            scope=('선택한 플래싱 전 설정만 기록·저장합니다. 이후 전원을 켠 상태로 바로 수동 카드 업데이트를 진행하세요.\n'if action=='firmware_settings_install'else
+                   '본체 원본 백업을 저장하고 공개키를 설치합니다.\n'if action=='firmware_trust_install'else
+                   '이 본체의 최초 신뢰 백업에서 순정 공개키를 복원해 본 도구 신뢰를 해제합니다.\n'if action=='firmware_trust_restore'else
+                   '업데이터 버전만 2.00으로 설정하며 이후 수동으로 복구 패키지를 카드 업데이트합니다.\n'if action in ('usb_restore_version','ssh_restore_version')else
+                   '버전 정보만 수정합니다.\n'if action=='usb_set_version'else
+                   '선택한 범위의 룩 또는 셔터음을 저장하며 완료 후 안내에 따라 재시작합니다.\n')
+            ssh_write=action in ('ssh_save_looks','ssh_sound_custom','ssh_sound_switch','ssh_apply_update','ssh_restore_version')
+            connection='Wi-Fi / SSH' if ssh_write else 'USB'
+            if ssh_write:
+                target=('선택한 룩 슬롯 %d개'%len(arguments['operations']) if action=='ssh_save_looks' else
+                    '버전 번호 '+arguments['source_version']+' → 2.00(버전 정보만 수정)' if action=='ssh_restore_version' else
+                    {'electronic':'전자 셔터음','mechanical':'기계식 셔터음','both':'전자 및 기계식 셔터음'}.get(arguments.get('selection'),'이번 업데이트'))
+            if action=='usb_restore_version':target='업데이터 버전 정보 → 2.00; 이후 수동 카드 업데이트'
+            if action=='usb_set_version':target='업데이터 버전 정보 → '+arguments['target_version']
+            firmware_label=(f'공식 2.01 또는 기존 3.10／{VERSION} 펌웨어' if action=='firmware_settings_install' else
+                '공식 2.01 기반 연구 펌웨어' if action in ('usb_restore_version','ssh_restore_version') else '펌웨어 2.01')
             answer = W.QMessageBox.question(self, '카메라 쓰기 시작',
-                scope + '대상: ' + str(target) + '\n카메라가 ILCE-7CM2, 펌웨어 2.01이고 배터리가 충분한지(최소 50% 권장) 확인하세요.\n'
-                '다른 프로젝트에서 수정한 펌웨어는 이 도구와 충돌할 수 있습니다.\n'
-                '작업과 전체 리드백 동안 전원과 USB 연결을 유지하고, 전원을 끄거나 케이블을 뽑지 마세요.\n전원이 충분한지 확인했으며 시작할까요?',
+                scope + '대상: ' + str(target) + '\n기종이 ILCE-7CM2, '+firmware_label+'이며 배터리가 충분한지(50% 이상 권장) 확인하세요.\n'
+                '작업과 리드백 중에는 전원 및 '+connection+' 연결을 유지하고 전원을 끄거나 연결을 끊지 마세요.\n전원이 충분함을 확인하고 시작할까요?',
                 W.QMessageBox.Yes | W.QMessageBox.Cancel, W.QMessageBox.Cancel)
             if answer != W.QMessageBox.Yes:
                 return
             arguments = dict(arguments, power_confirmed=True)
             arguments.pop('battery', None)
-        if action in jobs.DIRECT_ACTIONS:
-            group = 'factory' if action in ('direct_factory_reset', 'direct_resume_factory') else 'fl23' if 'fl23' in action else 'look'
-            self.settings[group + '_direct_work'] = arguments['workspace']
-            if group=='look':
-                self.settings['look_resume_source']=arguments.get('failed_workspace','')
-            if group!='look':getattr(self, group + '_accept').setChecked(False)
-        if action == 'setup_all':
-            self.settings['setup_work'] = arguments['workspace']
-            self.setup_button.setText('설치 중…')
-            for box in (self.setup_presets,self.setup_fl23,self.setup_sound,self.setup_vertical,self.setup_plugin):box.setEnabled(False)
+        if action=='ssh_save_looks':self.settings['look_ssh_work']=arguments['workspace']
+        if action=='ssh_restore_version':self.settings['factory_version_work']=arguments['workspace']
+        if action=='usb_restore_version':self.settings['factory_usb_version_work']=arguments['workspace']
+        if action=='firmware_trust_install':
+            if not self.settings.get('trust_install_work'):self.settings['trust_install_work']=arguments['workspace']
+        if action in ('firmware_trust_install','firmware_trust_restore'):
+            self.settings['trust_latest_work']=arguments['workspace']
+        if action in ('sound_import','sound_generate','sound_volume'):self.stop_sound_preview()
+        if action=='direct_looks_import':self.settings['look_direct_work']=arguments['workspace']
         for key, field in self.fields.items():
             self.settings[key] = field.text()
         write_json(data_root() / 'desktop.json', self.settings)
         self.current_job = jobs.new_job(action, arguments)
-        if action in ('direct_looks_import','direct_resume_looks') or (action=='direct_verify' and arguments.get('workspace')==self.settings.get('look_direct_work')):
+        if action=='direct_looks_import' or (action=='direct_verify' and arguments.get('workspace')==self.settings.get('look_direct_work')):
             self.settings['look_job_dir']=str(self.current_job)
             write_json(data_root()/'desktop.json',self.settings)
         self.log_offset = 0
         self.log.clear()
+        self.log_toggle.setChecked(True)
         self.camera_operation = action in jobs.CAMERA_ACTIONS or action == 'driver_install'
         for button in self.buttons:
             button.setEnabled(False)
         self.look_editor.setEnabled(False)
         self.stop.setEnabled(not self.camera_operation)
         self.progress.setRange(0, 0)
-        self.status.setText('실행 중: ' + action + '. 상세 로그는 계속 저장됩니다.')
+        self.status.setText('실행 중: ' + action + '. 상세 로그가 계속 저장되고 있습니다.')
         self.process = QtCore.QProcess(self)
         self.process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
         env = QtCore.QProcessEnvironment.systemEnvironment()
@@ -831,6 +1223,8 @@ class Window(W.QMainWindow):
         self.process.finished.connect(self.finished)
         self.process.errorOccurred.connect(self.process_error)
         self.process.start(command[0], command[1:])
+        if hasattr(self,'install_guide'):self.install_guide.refresh()
+        return True
 
     def process_output(self):
         text = bytes(self.process.readAllStandardOutput()).decode('utf-8', errors='replace')
@@ -853,109 +1247,68 @@ class Window(W.QMainWindow):
 
     def poll_job(self):
         self.tail_log()
+        self.refresh_status_dot()
         if self.process is None and (self._look_displayed_pending is not None or self.look_pending_state()):self.refresh_look_controls()
         # The status file also recovers completion if Qt missed its signal.
         if self.process is not None and self.process.state() == QtCore.QProcess.NotRunning:
             self.finished(self.process.exitCode(), self.process.exitStatus())
 
-    def finished(self, code, exit_status):
-        if self.process is None:
-            return
-        self.tail_log()
-        status_path = self.current_job / 'status.private.json'
-        status = json.loads(status_path.read_text(encoding='utf-8')) if status_path.exists() else {}
-        success = code == 0 and status.get('phase') == 'SUCCEEDED'
-        if success and (status.get('action') in ('usb_prepare', 'connect') or
-                        (status.get('action') == 'setup_all' and 'drivers' in status.get('result', {}).get('completed_steps', []))):
-            self.settings['connection_verified'] = True
-        if success and status.get('action') == 'restore_auto':
-            self.fields['restore_backup'].setText(status['result']['backup'])
-            self.fields['restore_work'].setText(status['result']['workspace'])
-        if success and status.get('action') == 'look_restore' and 'look_work' in self.fields:
-            self.fields['look_work'].setText(status['result']['workspace'])
-        if success and status.get('action') in ('direct_factory_reset', 'direct_resume_factory'):
-            self.settings['factory_direct_work'] = status['result']['workspace']
-            self.fields['factory_failed_work'].setText(status['result']['workspace'])
-        if success and status.get('action')=='direct_verify' and status['result'].get('mode')=='factory_reset':
-            self.settings['factory_direct_work']=status['result']['workspace']
-        if success and (status.get('action') in ('direct_looks_import','direct_resume_looks') or
-                (status.get('action')=='direct_verify' and status['result'].get('mode') in ('install_all','look_import','slot_default'))):
-            self.settings['look_direct_work']=status['result']['workspace']
-            self.settings.pop('look_resume_source',None)
-        if success and status.get('action') == 'setup_all':
-            for key in ('sound_workspace','sound_backup'):
-                target='sound_work' if key=='sound_workspace' else 'sound_backup'
-                if status['result'].get(key):self.fields[target].setText(status['result'][key])
-        for key, field in self.fields.items():
-            self.settings[key] = field.text()
-        write_json(data_root() / 'desktop.json', self.settings)
-        waiting=success and reloadguide.required(status.get('action'),status.get('result',{}))
-        sound_notice=reloadguide.sound_notice(status.get('action'),status.get('result',{})) if success else None
-        factory_wait=success and status.get('result',{}).get('mode')=='factory_reset' and status['result'].get('phase')=='AWAITING_RELOAD'
-        factory_done=success and status.get('result',{}).get('mode')=='factory_reset' and status['result'].get('phase') in ('LOADED','COMPLETE')
-        if factory_done:self.clear_installation_state()
-        elif factory_wait:self.clear_installation_state(verified=False)
-        resource_wait=status.get('result',{}).get('phase') in ('WAIT_RESOURCE_RELOAD','AWAITING_RESOURCE_RELOAD')
-        resource_ready=success and status.get('result',{}).get('phase')=='RESOURCE_RELOAD_VERIFIED'
-        setup_wait=waiting and status.get('action')=='setup_all'
-        self.status.setText(('이름은 기록되었고 프로그램은 아직 쓰지 않았습니다. 팝업에 따라 전원을 완전히 끄고 다시 켠 뒤 USB를 다시 연결하고 홈의 "설치 계속"을 누르세요.' if resource_wait and setup_wait else
-                             '이름은 기록되었고 프로그램은 아직 쓰지 않았습니다. 팝업에 따라 전원을 완전히 끄고 다시 켠 뒤 USB를 다시 연결하고 커스텀 룩 페이지의 "슬롯 변경 계속"을 누르세요.' if resource_wait else
-                             '룩 일괄 쓰기가 끝났고 전체 리드백도 완료했습니다. 팝업에 따라 한 번에 전원을 완전히 끄고 다시 켜면 로드됩니다.' if status.get('action')=='direct_looks_import' else
-                             'FL23 작업 완료. 쓰기와 전체 리드백이 모두 끝났습니다. 카메라를 다시 켜면 적용되며, 확인 버튼을 누를 필요는 없습니다.' if
-                             status.get('result',{}).get('mode') in ('fl23_enable','fl23_disable') else
-                             '읽기/쓰기가 끝났습니다. USB 분리 → 램프가 꺼질 때까지 대기 → 전원 끄고 램프 소등 대기 → 배터리 최소 1분 분리 → 전원 켜기 → USB 다시 연결 → 홈의 "설치 계속" 클릭. 자세한 내용은 팝업을 보세요.' if setup_wait else
-                             '읽기/쓰기가 끝났습니다. USB 분리 → 램프가 꺼질 때까지 대기 → 전원 끄고 램프 소등 대기 → 배터리 최소 1분 분리 → 전원 켜기. 자세한 내용은 팝업을 보세요.') if waiting else
-                           '이름과 읽기 전용 마운트를 확인했습니다. 프로그램은 아직 설치되지 않았으니 홈의 "설치 계속"을 누르세요.' if resource_ready and status.get('action')=='setup_all' else
-                           '이름과 읽기 전용 마운트를 확인했습니다. 프로그램은 아직 설치되지 않았으니 커스텀 룩 페이지의 "슬롯 변경 계속"을 누르세요.' if resource_ready else
-                           '완료. 로그 안내에 따라 다음 단계를 진행하세요.' if success else
-                           '작업 중지: ' + status.get('error', '프로세스가 비정상 종료되었습니다. 종료 코드 ' + str(code)) + '. 진단 패키지를 내보내세요.')
-        if not success and sys.platform == 'win32' and self.driver_step_failed(status.get('action')):
-            self.status.setText(self.status.text() + DRIVER_HINT)
-        if sound_notice:self.status.setText(sound_notice['status'])
-        if factory_wait:self.status.setText('복원이 아직 끝나지 않았습니다: 쓰기와 리드백은 끝났으며, 반드시 전원을 차단해 재시작하고 USB를 다시 연결한 뒤 "재시작 후 확인하고 복원 완료"를 눌러야 합니다.')
-        elif factory_done:self.status.setText('공장 복원 확인을 통과했고 이전 설치 상태를 지웠습니다. 카메라의 촬영과 재생을 계속 확인하세요. 다시 설치하려면 홈의 "원클릭 설치"를 누르세요.')
-        self.progress.setRange(0, 100)
-        self.progress.setValue(70 if factory_wait else 0 if sound_notice and status.get('action')=='sound_install' else
-                              40 if success and (resource_wait or resource_ready) else 70 if waiting and status.get('action')=='setup_all' else 100 if success else 0)
-        for button in self.buttons:
-            button.setEnabled(True)
-        self.stop.setEnabled(False)
-        self.process.deleteLater()
-        self.process = None
-        if success and status.get('action') in ('direct_looks_import','direct_resume_looks','direct_verify') and status.get('result',{}).get('mode') in ('install_all','look_import','slot_default') and status['result'].get('phase') in ('COMPLETED','AWAITING_RELOAD','LOADED','COMPLETE') and (status['action']!='direct_verify' or self._look_displayed_pending is not None):
+    def refresh_status_dot(self):
+        state=('running' if self.process is not None else 'error' if self.status.text().startswith('작업 중지') else
+               'success' if self.progress.value()==100 else 'idle')
+        if self.status_dot.property('state')!=state:
+            self.status_dot.setProperty('state',state)
+            self.status_dot.style().unpolish(self.status_dot);self.status_dot.style().polish(self.status_dot)
+
+    def finished(self,code,exit_status):
+        if self.process is None:return
+        self.tail_log();path=self.current_job/'status.private.json'
+        status=json.loads(path.read_text(encoding='utf-8'))if path.exists()else{}
+        success=code==0 and status.get('phase')=='SUCCEEDED'
+        action=status.get('action');result=status.get('result',{})
+        if success and action in ('usb_prepare','connect'):self.settings['connection_verified']=True
+        if success and action=='firmware_trust_verify':self.settings['trust_latest_work']=result['workspace']
+        if success and action=='firmware_trust_install':self.remember_trust_install(result)
+        if success and action in ('direct_looks_import','direct_verify')and result.get('mode')in ('install_all','look_import','slot_default'):
+            self.settings['look_direct_work']=result['workspace'];self.settings.pop('look_resume_source',None)
+        if success and result.get('next_baseline'):
+            self.settings['ssh_update_baseline']=result['next_baseline']
+        if success and action in ('firmware_build','firmware_factory_build')and result.get('baseline'):
+            self.settings['ssh_update_baseline']=result['baseline']
+        for key,field in self.fields.items():self.settings[key]=field.text()
+        write_json(data_root()/'desktop.json',self.settings)
+        waiting=success and reloadguide.required(action,result)
+        sound_notice=reloadguide.sound_notice(action,result)if success else None
+        message=result.get('message')or('읽기와 쓰기가 끝났습니다. 팝업 안내에 따라 카메라 전원을 완전히 껐다 켜세요.'if waiting else'작업이 완료되었습니다.')
+        if not success:message='작업 중지: '+status.get('error','프로세스 비정상 종료(종료 코드 '+str(code)+')')+'. 진단 패키지를 내보내세요.'
+        if not success and sys.platform=='win32'and self.driver_step_failed(action)and status.get('error_type')!='ServiceExitUnconfirmed':message+=DRIVER_HINT
+        if sound_notice:message=sound_notice['status']
+        if success and action in ('firmware_build','firmware_factory_build')and result.get('signed'):
+            message='펌웨어가 생성되었습니다: '+result['candidate']+'. SD 카드에는 이 BODYDATA.DAT 파일만 있으면 됩니다.'
+        self.status.setText(message)
+        if success and action in ('sound_import','sound_volume'):
+            self.sound_preview_status.setText('PC 사운드 준비 완료 · 볼륨 조절 %+.0f dB · 미리 듣기 또는 저장 가능'%result.get('volume_gain_db',0))
+        self.progress.setRange(0,100);self.progress.setValue(100 if success else 0)
+        for button in self.buttons:button.setEnabled(True)
+        self.stop.setEnabled(False);self.process.deleteLater();self.process=None
+        self.refresh_status_dot()
+        if success and action in ('direct_looks_import','direct_verify')and result.get('mode')in ('install_all','look_import','slot_default')and result.get('phase')in ('COMPLETED','AWAITING_RELOAD','LOADED','COMPLETE'):
             self.look_editor.set_operations([])
-        self.refresh_look_controls()
-        self.refresh_setup_controls()
-        self.refresh_factory_controls()
-        if not success and status.get('action')=='direct_factory_reset':
-            from looktool.factoryrecover import prewrite_temporary_conflict
-            work=self.settings.get('factory_direct_work')
-            path=Path(work,'direct.private.json') if work else None
-            try:state=json.loads(path.read_text(encoding='utf-8')) if path and path.is_file() else {}
-            except (OSError,ValueError):state={}
-            if prewrite_temporary_conflict(state) and state.get('error')==status.get('error'):
-                self.status.setText('이번 복원은 아직 쓰지 않았습니다. 팝업에 따라 전원을 완전히 차단하고 USB를 다시 연결한 뒤 "전원 차단 후 복원 재시도"를 누르세요.')
-                self.show_reload_guide(mode='factory_prewrite_temporary')
-        if sound_notice:
-            W.QMessageBox.information(self,sound_notice['title'],sound_notice['text'])
-        elif status.get('action')=='usb_stability':
-            if success:
-                result=status['result']
-                W.QMessageBox.information(self,'USB 읽기 전용 검사 통과',
-                    '%d회, 총 %.1f MB의 프로그램 파일 읽기 전용 전송을 %.0f초 동안 마쳤으며, 회차별 바이트가 일치했습니다.\n\n펌웨어나 설정에 쓰거나 네이티브 쓰기 프로그램을 실행하지 않았습니다.\n\n%s'%
-                    (len(result['rounds']),result['total_bytes']/1024/1024,result.get('seconds',0),result['note']))
-            else:
-                error=status.get('error','로그를 확인하고 케이블을 바꾼 뒤 다시 검사하세요.')
-                W.QMessageBox.warning(self,'USB 연결 검사가 완료되지 않았습니다' if '완료되지 않았' in error else 'USB 연결 검사를 통과하지 못했습니다',error)
-        elif waiting:
-            self.show_reload_guide(setup=status.get('action')=='setup_all', mode=('resource_reload' if resource_wait else status.get('action') if
-                status.get('action','').startswith('sound_') else status.get('result',{}).get('mode')))
-        elif success and status.get('action')=='setup_all' and status.get('result',{}).get('phase')=='COMPLETE':
-            self.status.setText('설치가 완료되었습니다. 지난 설치 결과를 볼 수 있으며, 다시 플래시할 필요는 없습니다.')
-            self.setup_button.setText('새 원클릭 설치 시작')
-            self.setup_result_button.setVisible(True)
-            for box in (self.setup_presets,self.setup_fl23,self.setup_sound,self.setup_vertical,self.setup_plugin):box.setEnabled(True)
-            self.show_setup_result()
+        self.refresh_look_controls();self.refresh_factory_controls();self.refresh_trust_controls()
+        self.install_guide.finished(status,success);self.install_guide.refresh()
+        driver_notice=connectionguide.completion(action,result)if success else None
+        if driver_notice:self.status.setText(driver_notice[0]);W.QMessageBox.information(self,*driver_notice)
+        elif success and action=='firmware_settings_install':
+            self.status.setText('플래싱 전 설정이 저장되었습니다. USB를 뽑고 전원을 켠 상태로 바로 수동 카드 업데이트를 진행하세요.')
+            W.QMessageBox.information(self,'플래싱 전 설정 저장 완료',reloadguide.PREFLASH_SETTINGS)
+        elif not success and status.get('error_type')=='ServiceExitUnconfirmed':
+            W.QMessageBox.warning(self,'드라이버 단계 중지: 서비스 모드 종료 미확인',status.get('error','로그를 보존하세요.'))
+        elif sound_notice:W.QMessageBox.information(self,sound_notice['title'],sound_notice['text'])
+        elif action=='usb_stability':
+            if success:W.QMessageBox.information(self,'USB 읽기 전용 검사 통과',result.get('note','읽기 전용 전송 검사를 완료했으며 카메라에는 쓰지 않았습니다.'))
+            else:W.QMessageBox.warning(self,'USB 연결 검사 미완료',status.get('error','로그를 확인하고 케이블을 교체한 뒤 다시 테스트하세요.'))
+        elif waiting:self.show_reload_guide(mode=action if action and action.startswith('sound_')else result.get('mode'))
+
 
     def process_error(self, error):
         if self.process and error == QtCore.QProcess.FailedToStart:
@@ -966,12 +1319,16 @@ class Window(W.QMainWindow):
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(self.current_job or data_root())))
 
     def export_logs(self):
-        if not self.current_job:
-            return
+        job=self.current_job
+        if not job:
+            request=W.QFileDialog.getOpenFileName(self,'기존 작업 기록 선택',
+                str(data_root()/'runs'),'작업 기록 (request.private.json)')[0]
+            if not request:return
+            job=Path(request).parent
         path = W.QFileDialog.getSaveFileName(self, '진단 패키지 내보내기', 'a7c2-diagnostics.zip', 'ZIP (*.zip)')[0]
         if path:
             try:
-                jobs.export_support(self.current_job, path)
+                jobs.export_support(job, path)
             except Exception as exc:
                 W.QMessageBox.warning(self, '내보내기 실패', str(exc))
 
@@ -981,7 +1338,7 @@ class Window(W.QMainWindow):
 
     def closeEvent(self, event):
         if self.process:
-            W.QMessageBox.information(self, '작업이 아직 실행 중입니다', '현재 작업이 끝난 뒤 닫으세요. 카메라에 쓰는 동안 프로그램을 종료하거나 케이블을 뽑지 마세요.')
+            W.QMessageBox.information(self, '작업이 아직 실행 중입니다', '현재 작업이 끝난 뒤에 닫아 주세요. 카메라에 쓰는 동안에는 프로그램을 종료하거나 케이블을 뽑지 마세요.')
             event.ignore()
         else:
             event.accept()
@@ -996,19 +1353,15 @@ def main():
             font = Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts' / name
             if font.is_file():
                 QtGui.QFontDatabase.addApplicationFont(str(font))
+    app.setWindowIcon(QtGui.QIcon(asset('mark.png')))
     app.setApplicationName('A7C2Tools')
     app.setOrganizationName('QAQLeonard')
+    if '--smoke-test' not in sys.argv and not require_consent():
+        return 0
     window = Window()
     window.show()
-    if '--smoke-test' in sys.argv:
-        data_root().mkdir(parents=True, exist_ok=True)
-        for index in range(window.pages.count()):
-            window.nav.setCurrentRow(index)
-            app.processEvents()
-            if not window.grab().save(str(data_root() / ('desktop-page-' + str(index + 1) + '.png'))):
-                raise OSError('Could not save desktop smoke screenshot')
-        window.nav.setCurrentRow(0)
-        QtCore.QTimer.singleShot(800, app.quit)
-    else:
-        QtCore.QTimer.singleShot(0,window.show_connection_notice)
+    if '--smoke-test'in sys.argv:
+        for key in window.page_widgets:
+            window.select_page(key);app.processEvents()
+        window.select_page('install');QtCore.QTimer.singleShot(800,app.quit)
     return app.exec()

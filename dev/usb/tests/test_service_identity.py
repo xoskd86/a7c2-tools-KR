@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock,patch
 
 ROOT=Path(__file__).resolve().parents[3]
-sys.path[:0]=[str(ROOT/'src/camera_runtime'),str(ROOT/'src/camera_runtime/vendor')]
+sys.path[:0]=[str(ROOT/'src/camera_runtime'),str(ROOT/'src/fl23/vendor')]
 spec=importlib.util.spec_from_file_location('service_first_transport',ROOT/'src/camera_runtime/transport.py')
 t=importlib.util.module_from_spec(spec);spec.loader.exec_module(t)
 
@@ -66,11 +66,11 @@ class SessionTests(unittest.TestCase):
         with t.Session() as link:self.assertEqual(link.identity,self.expected())
     def test_wrong_body_stops_and_exits_service_before_any_settings_write(self):
         expected=self.expected();expected['serial_sha256']='other'
-        with self.assertRaisesRegex(RuntimeError,'백업한 본체와 다릅니다'):t.Session(expected).__enter__()
+        with self.assertRaisesRegex(RuntimeError,'백업된 본체와 다릅니다'):t.Session(expected).__enter__()
         self.assertIn(('stop',0x0336),self.events);self.camera.writeBackup.assert_not_called()
     def test_wrong_usb_model_does_not_authenticate(self):
         self.product='ILCE-7CR'
-        with self.assertRaisesRegex(RuntimeError,'USB 모델 불일치'):t.Session().__enter__()
+        with self.assertRaisesRegex(RuntimeError,'USB 모델이 일치하지 않습니다'):t.Session().__enter__()
         self.assertFalse(any(e[0]=='auth' for e in self.events))
     def test_missing_serial_exits_service_without_writes(self):
         self.serial=b'bad'

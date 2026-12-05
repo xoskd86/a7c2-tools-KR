@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import platform
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -21,6 +20,14 @@ from .macos_media import unmount_camera_volume
 
 PIDS = {'0e8a': 'Sony A7C II - Mass Storage', '0336': 'Sony A7C II - Service'}
 WDI_URL = 'https://github.com/Timocop/libwdi-wdi-releases/releases/download/v1.0/x64.zip'
+
+
+class ServiceExitUnconfirmed(RuntimeError):
+    """Driver/session checks ended, but normal USB did not return."""
+
+
+def is_admin():
+    return bool(ctypes.windll.shell32.IsUserAnAdmin())
 
 
 def scan():
@@ -53,7 +60,7 @@ def scan():
                     usb.util.dispose_resources(d)
                 report['libusb_devices'].append(row)
             if any(not row['known_camera_identity'] for row in report['libusb_devices']):
-                report['usb_identity_note'] = '모든 Sony USB ID를 나열했습니다. 알 수 없는 PID가 확인된 A7C II라는 뜻은 아닙니다. 장치 이름, 인터페이스 종류 및 대용량 저장장치 모드를 확인하세요. 알 수 없는 장치의 드라이버는 자동으로 바꾸지 않습니다.'
+                report['usb_identity_note'] = '모든 Sony USB ID를 나열했습니다. 알 수 없는 PID는 확인된 A7C II가 아닙니다. 장치 이름, 인터페이스 유형 및 대용량 저장장치 모드를 확인하세요. 알 수 없는 장치의 드라이버는 자동으로 교체하지 않습니다.'
     except Exception as exc:
         report['errors'].append({'stage': 'libusb-enumeration', 'error': repr(exc)})
     if sys.platform == 'darwin':
@@ -114,10 +121,10 @@ def elevate_request(arguments, job, action='driver_install'):
     shell = ctypes.WinDLL('shell32', use_last_error=True)
     shell.ShellExecuteExW.argtypes = [ctypes.POINTER(SHELLEXECUTEINFO)]
     shell.ShellExecuteExW.restype = wintypes.BOOL
-    print('Windows 관리자 확인을 기다리는 중…', flush=True)
+    print('Windows 관리자 권한 확인을 기다리는 중…', flush=True)
     if not shell.ShellExecuteExW(ctypes.byref(info)):
         raise ctypes.WinError(ctypes.get_last_error())
-    print('관리자 프로세스가 시작되었습니다. 진행 상황을 실시간으로 읽는 중입니다.', flush=True)
+    print('관리자 프로세스가 시작되었습니다. 진행 로그를 실시간으로 읽고 있습니다.', flush=True)
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     kernel.WaitForSingleObject.restype = wintypes.DWORD
@@ -170,6 +177,8 @@ def elevated_result(folder, code):
         if value.get('phase') == 'SUCCEEDED' and code == 0:
             return value['result']
         if value.get('error'):
+            if value.get('error_type')=='ServiceExitUnconfirmed':
+                raise ServiceExitUnconfirmed(value['error'])
             raise RuntimeError(value['error'])
     raise RuntimeError('Administrator driver process did not complete: ' + str(code))
 
@@ -182,7 +191,7 @@ def install(arguments, job, *, report=None):
     pid = str(arguments.get('pid', '0e8a')).lower()
     if pid not in PIDS:
         raise ValueError('Unsupported USB identity')
-    print('Sony 054C:' + pid.upper() + ' 의 기존 드라이버를 검사하는 중…', flush=True)
+    print('Sony 054C:' + pid.upper() + '의 기존 드라이버를 확인하는 중…', flush=True)
     before = scan() if report is None else report
     write_json(job / 'driver-before.private.json', before)
     write_json(job / ('driver-before-' + pid + '.private.json'), before)
@@ -192,23 +201,23 @@ def install(arguments, job, *, report=None):
         if query_errors:
             observed=', '.join('054C:'+row['pid'].upper()+' '+row.get('product','')
                 for row in before.get('libusb_devices',[])) or '읽을 수 있는 장치 없음'
-            raise RuntimeError('Windows 드라이버 조회에 실패했습니다. 이것만으로 카메라가 연결되지 않았다고 판단할 수 없습니다. 현재 libusb 검사: '+observed+
-                '. 이번에는 드라이버를 설치하거나 카메라에 쓰지 않았습니다. 원래 조회 오류: '+json.dumps(query_errors,ensure_ascii=False))
+            raise RuntimeError('Windows 드라이버 조회에 실패해 카메라 미연결 여부를 판단할 수 없습니다. 현재 libusb 감지: '+observed+
+                '. 이번에는 드라이버를 설치하거나 카메라에 쓰지 않았습니다. 원본 조회 오류: '+json.dumps(query_errors,ensure_ascii=False))
         detected=[]
         for row in before['devices']:
             match=re.search(r'VID_054C&PID_[0-9A-F]{4}(?:&MI_[0-9A-F]{2})?',row['id'],re.I)
             detected.append((match.group(0) if match else 'Sony USB')+' '+str(row.get('description') or row.get('name') or ''))
         details='; '.join(detected) or 'Sony USB 장치를 찾지 못했습니다'
-        raise RuntimeError(('카메라의 대용량 저장장치 ID 054C:0E8A를 찾지 못했습니다. 카메라에서 "대용량 저장장치"를 선택한 뒤 다시 연결하세요.' if pid=='0e8a' else
-                            '서비스 ID 054C:0336을 찾지 못했습니다. 먼저 "2단계 드라이버 준비 및 연결 테스트"를 사용하세요.')+
-                           '현재 검사: '+details+'. 전체 장치／인터페이스 정보를 저장했으며, 알 수 없는 PID의 드라이버는 자동으로 바꾸지 않습니다.')
+        raise RuntimeError(('카메라의 대용량 저장장치 ID 054C:0E8A를 찾지 못했습니다. 카메라에서 "대용량 저장장치"를 선택한 뒤 다시 연결하세요. ' if pid=='0e8a' else
+                            '서비스 ID 054C:0336을 찾지 못했습니다. 먼저 "2단계 드라이버 준비 및 연결 테스트(자동)"를 사용하세요. ')+
+                           '현재 감지: '+details+'. 전체 장치／인터페이스 정보가 저장되었으며 알 수 없는 PID의 드라이버는 자동으로 교체하지 않습니다.')
     if all(str(d.get('service', '')).lower() in ('winusb', 'libusbk', 'libusb0') for d in matching):
         services = ', '.join(sorted({str(d['service']) for d in matching}))
-        print('054C:%s에 %s이(가) 설치되어 있어 그대로 사용합니다. 드라이버 설치와 관리자 요청을 건너뜁니다.' % (pid.upper(), services), flush=True)
-        result = {'driver_changed': False, 'pid': pid, 'note': '사용 가능한 드라이버가 설치되어 있어 그대로 사용하며, 다시 설치하지 않았습니다', 'report': before}
+        print('054C:%s에 %s 드라이버가 이미 설치되어 있어 그대로 사용하며, 드라이버 설치와 관리자 요청을 건너뜁니다.' % (pid.upper(), services), flush=True)
+        result = {'driver_changed': False, 'pid': pid, 'note': '사용 가능한 드라이버가 이미 설치되어 있어 그대로 사용했으며 중복 설치하지 않았습니다', 'report': before}
         write_json(job / ('driver-result-' + pid + '.private.json'), result)
         return result
-    if not ctypes.windll.shell32.IsUserAnAdmin():
+    if not is_admin():
         if arguments.get('elevated'):
             raise PermissionError('Windows administrator permission was not granted')
         return elevate_request(arguments, job)
@@ -220,7 +229,7 @@ def install(arguments, job, *, report=None):
                               errors='replace', cwd=job, creationflags=0x08000000,timeout=180)
     except subprocess.TimeoutExpired as exc:
         print(exc.stdout or '',flush=True);print(exc.stderr or '',file=sys.stderr,flush=True)
-        raise RuntimeError('드라이버 설치가 180초를 넘어 대기를 중지했습니다. 로그를 보존하고 현재 바인딩을 확인하세요. 자동으로 다시 설치하지 않습니다.') from exc
+        raise RuntimeError('드라이버 설치가 180초를 초과해 대기를 중단했습니다. 로그를 보존해 현재 바인딩을 확인하고 자동으로 재설치하지 마세요.') from exc
     print(done.stdout, flush=True)
     print(done.stderr, file=sys.stderr, flush=True)
     after = scan()
@@ -232,57 +241,47 @@ def install(arguments, job, *, report=None):
     return result
 
 
-def host_pids():
-    """Present Sony PIDs from Windows SetupAPI, including driverless devices.
-
-    Enumeration only. A failed query adds nothing, leaving libusb's view.
-    """
-    try:
-        from .windows_pnp import devices
-        rows = devices()
-    except Exception:
-        return []
-    found = []
-    for row in rows:
-        match = re.match(r'^USB\\VID_054C&PID_([0-9A-F]{4})(?:[\\&]|$)',str(row.get('id', '')), re.I)
-        if match and match[1].lower() not in found:
-            found.append(match[1].lower())
-    return found
-
-
-def prepare(job):
+def prepare(job,*,elevated=False):
     """Explicit two-stage setup; install only a currently present camera PID."""
     from looktool.devicesession import Camera, modules
     transport, _ = modules()
     results = []
     if sys.platform == 'win32':
+        # Request elevation before authentication changes the camera's PID.
+        if not is_admin():
+            if elevated:raise PermissionError('Windows administrator permission was not granted')
+            return elevate_request({},job,action='usb_prepare')
+        installer()  # Prepare the executable/download before the short PID window.
         results.append(install({'pid': '0e8a'}, job))
-
+        observed={}
+        def service_present():
+            from .windows_pnp import devices
+            rows=devices()
+            observed['report']=dict(platform='win32',camera_io=False,devices=rows,errors=[])
+            return any('PID_0336' in d['id'].upper() for d in rows)
         def service_driver():
-            print('서비스 ID 054C:0336을 기다리는 중입니다. 나타나면 먼저 드라이버를 검사하고, 사용 가능한 바인딩이 있으면 설치를 건너뜁니다.', flush=True)
-            deadline = time.monotonic() + 20
-            while True:
-                report = scan()
-                if any('PID_0336' in d['id'].upper() for d in report['devices']):
-                    break
-                if time.monotonic() >= deadline:
-                    write_json(job / 'service-driver-enumeration.private.json', report)
-                    raise RuntimeError('Sony service PID 0336 did not appear. Preserve this log and reconnect before another setup attempt.')
-                time.sleep(.5)
-            print('서비스 ID가 나타났습니다. 기존 드라이버를 검사합니다.', flush=True)
+            report=observed.get('report') or scan()
+            print('서비스 ID가 감지되어 기존 드라이버를 확인합니다.', flush=True)
             results.append(install({'pid': '0336'}, job, report=report))
-
+            print('드라이버 준비가 끝나 0336 인터페이스 연결을 다시 기다립니다.',flush=True)
         transport.SERVICE_DRIVER_SETUP = service_driver
-        transport.HOST_SONY_PIDS = host_pids
+        transport.SERVICE_DRIVER_PRESENT = service_present
     try:
         print('카메라 서비스 연결을 설정하는 중입니다(이 단계에서는 펌웨어에 쓰지 않음). 두 USB ID를 각각 검사합니다.', flush=True)
         with Camera() as camera:
-            print('서비스 연결에 성공했습니다. 드라이버 준비가 끝났습니다.', flush=True)
-            return {'model': camera.identity['model'], 'service_connected': True,
-                    'camera_firmware_written': False, 'driver_results': results}
+            model=camera.identity['model']
+            print('서비스 연결 확인이 통과되어 종료하고 일반 USB ID 복귀를 기다립니다.', flush=True)
+        if sys.platform=='win32' and not transport.wait_normal_return():
+            write_json(job/'driver-prepare.private.json',dict(service_connected=True,normal_returned=False,driver_results=results))
+            raise ServiceExitUnconfirmed('드라이버와 서비스 연결은 확인되었지만 카메라가 0336에서 빠져나와 0E8A로 복귀했는지 아직 확인되지 않았습니다. '
+                '이번에는 카메라 펌웨어에 쓰지 않았습니다. 작업이 멈춘 뒤 USB를 뽑고 전원을 끈 다음 램프가 꺼질 때까지 기다렸다가 배터리를 최소 1분 분리하고 '
+                '다시 장착해 전원을 켜고 대용량 저장장치 모드로 재연결하세요. 여전히 0336만 보인다면 로그를 보존하고 인증이나 펌웨어 복구를 반복하지 마세요.')
+        print('서비스 연결 성공, 드라이버 준비가 완료되었습니다. 완료 안내에 따라 카메라 전원을 완전히 껐다 켜세요.', flush=True)
+        return {'model': model, 'service_connected': True, 'normal_returned':True,
+                'camera_firmware_written': False, 'driver_results': results}
     finally:
         transport.SERVICE_DRIVER_SETUP = None
-        transport.HOST_SONY_PIDS = None
+        transport.SERVICE_DRIVER_PRESENT = None
 
 
 def driver_inventory():
@@ -311,7 +310,7 @@ def is_camera_id(value, pids):
     return bool(match and match[1].lower() in pids)
 
 
-def inf_hardware_ids(text):
+def inf_hardware_ids(text,*,exact_only=False):
     r"""Resolve libusbK/libwdi INF [Strings] references before reading USB IDs.
 
     Zadig libusbK uses USB\%DeviceID%; WinUSB commonly uses a literal ID.
@@ -342,14 +341,32 @@ def inf_hardware_ids(text):
         return re.sub(r'%([^%]+)%', replace, value)
 
     expanded = expand('\n'.join(content))
+    if exact_only:
+        tokens=re.findall(r'USB\\[^,\s\"]+',expanded,re.I)
+        if any(not re.fullmatch(r'USB\\VID_[0-9a-f]{4}&PID_[0-9a-f]{4}(?:&(?:MI_[0-9a-f]{2}|REV_[0-9a-f]{4}))*',token,re.I) for token in tokens):
+            return []
     return re.findall(r'USB\\VID_([0-9a-f]{4})&PID_([0-9a-f]{4})(?=[\\&,\s\"]|$)', expanded, re.I)
 
 
 def uninstall_plan(rows, pids, inf_folder):
     """Never remove a native INF or a package used by another type of device."""
     selected = [row for row in rows if is_camera_id(row.get('id'), pids)]
-    names = sorted({str(row.get('inf') or '').lower() for row in selected
-                    if re.fullmatch(r'oem\d+\.inf', str(row.get('inf') or ''), re.I)})
+    bound={str(row.get('inf') or '').lower() for row in selected
+           if re.fullmatch(r'oem\d+\.inf', str(row.get('inf') or ''), re.I)}
+    # Include inactive exact-camera packages: Windows can immediately bind an
+    # older OEM INF after the currently bound package is removed.
+    names=set(bound)
+    for path in Path(inf_folder).glob('oem*.inf'):
+        if not re.fullmatch(r'oem\d+\.inf',path.name,re.I):continue
+        try:raw=path.read_bytes()
+        except OSError:
+            if path.name.lower() in bound:raise
+            continue
+        text=raw.decode('utf-16' if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else 'utf-8',errors='replace')
+        ids=inf_hardware_ids(text,exact_only=True)
+        if ids and all(vid.lower()=='054c' and pid.lower() in pids for vid,pid in ids):
+            names.add(path.name.lower())
+    names=sorted(names)
     for name in names:
         users = [row for row in rows if str(row.get('inf') or '').lower() == name]
         if any(not is_camera_id(row.get('id'), pids) for row in users):
@@ -424,22 +441,23 @@ def uninstall(arguments, job):
         # package deletion, global driver cleanup or automatic reboot.
         exported = job / 'exported-drivers' / name.removesuffix('.inf')
         exported.mkdir(parents=True)
-        print('드라이버 패키지 백업 중: ' + name, flush=True)
+        print('드라이버 패키지를 백업하는 중: ' + name, flush=True)
         run_pnputil(['/export-driver', name, exported], log_dir=job)
-        print('카메라 드라이버 패키지 제거 중: ' + name, flush=True)
+        print('카메라 드라이버 패키지를 제거하는 중: ' + name, flush=True)
         code = run_pnputil(['/delete-driver', name, '/uninstall'], log_dir=job)
         removed.append(name)
         reboot |= code == 3010
         write_json(job / 'driver-uninstall-progress.private.json',
                    {'removed': removed, 'reboot_required': reboot})
     if removed:
-        print('Windows가 장치를 다시 인식하도록 하는 중…', flush=True)
+        print('Windows가 장치를 다시 인식하도록 스캔하는 중…', flush=True)
         reboot |= run_pnputil(['/scan-devices'], log_dir=job) == 3010
     after = driver_inventory()
     write_json(job / 'driver-report.private.json', {'before': before, 'after': after,
                'removed': removed, 'reboot_required': reboot})
     return {'removed_packages': removed, 'reboot_required': reboot,
             'camera_firmware_written': False, 'driver_backup': str(job / 'exported-drivers'),
-            'next_step': ('Windows requests a system restart to finish removal; no restart was initiated.' if reboot else
-                         'Unplug/reconnect USB in Mass Storage mode so Windows can bind its default storage driver.')
-                         if removed else 'No third-party camera driver package found; Windows native bindings were retained.'}
+            'next_step': ('제거를 완료하려면 Windows에서 PC 재시작을 요구합니다. 프로그램은 자동으로 재시작하지 않습니다.' if reboot else
+                         'PC 측 드라이버를 제거했습니다. 작업이 끝난 뒤 카메라 전원을 완전히 껐다 켜고 대용량 저장장치 모드로 다시 연결하세요. '
+                         '장치 ID가 여전히 0336이라면 PC 드라이버 제거만으로 0E8A로 복귀된다고 보장할 수 없습니다.')
+                         if removed else '선택한 카메라 ID 전용 서드파티 드라이버 패키지가 없어 Windows 기본 드라이버를 유지했습니다.'}

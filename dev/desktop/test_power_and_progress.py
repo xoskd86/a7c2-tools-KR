@@ -11,7 +11,8 @@ from contextlib import redirect_stdout
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6 import QtCore, QtWidgets as W
-from desktopapp import drivers, jobs, worker
+from desktopapp import jobs, worker
+from desktopapp.platforms import usb_drivers as drivers
 from desktopapp.window import Window
 from looktool.power import require_power
 
@@ -40,8 +41,8 @@ class PowerProgressTests(unittest.TestCase):
 
     def test_confirmation_does_not_invent_a_battery_percentage(self):
         value = require_power(confirmed=True)
-        self.assertIsNone(value['battery_percent'])
-        self.assertFalse(value['usb_battery_measured'])
+        self.assertIsNone(value.get('battery_percent'))
+        self.assertEqual(value, {'confirmed': True})
         for charge in (None, 0, 49, 101):
             with self.assertRaises(ValueError):
                 require_power(charge)
@@ -97,8 +98,8 @@ class PowerProgressTests(unittest.TestCase):
         self.assertEqual(len(request['arguments']['operations']),2)
         self.assertEqual(request['arguments']['operations'][0],dict(slot=4,action='restore'))
         self.assertEqual(window.settings['look_direct_work'],request['arguments']['workspace'])
-        self.assertIn('추가하지 않은 슬롯은 그대로 유지됩니다',question.call_args.args[2])
-        self.assertIn('ST 기본값으로 복원',question.call_args.args[2])
+        self.assertIn('未添加的槽位保持原样',question.call_args.args[2])
+        self.assertIn('恢复 ST 默认',question.call_args.args[2])
         self.assertTrue(window.camera_operation)
         self.assertFalse(window.stop.isEnabled())
 
@@ -113,7 +114,7 @@ class PowerProgressTests(unittest.TestCase):
         self.assertFalse(pending.setup_presets.isChecked())
         self.assertFalse(pending.setup_presets.isEnabled())
         self.assertEqual(pending.setup_args()['options'], options)
-        self.assertIn('6종을 추가하지 않습니다', pending.setup_preset_summary.text())
+        self.assertIn('不会新增六款', pending.setup_preset_summary.text())
 
     def test_header_has_no_battery_input_and_cancel_opens_no_job(self):
         window = self.window()
@@ -121,8 +122,8 @@ class PowerProgressTests(unittest.TestCase):
         self.assertNotIn('battery', window.common())
         with patch.object(W.QMessageBox, 'question', return_value=W.QMessageBox.Cancel) as question, \
              patch.object(jobs, 'new_job') as job:
-            window.launch('look_install', {'workspace': 'not-opened'})
-        self.assertIn('배터리가 충분한지', question.call_args.args[2])
+            window.launch('direct_fl23_enable', {'workspace': 'not-opened'})
+        self.assertIn('电量充足', question.call_args.args[2])
         job.assert_not_called()
 
     def test_vertical_cleanup_is_part_of_off_not_a_separate_button(self):
@@ -135,7 +136,7 @@ class PowerProgressTests(unittest.TestCase):
         window = self.window()
         with patch.object(W.QMessageBox, 'question', return_value=W.QMessageBox.Yes) as question, \
              patch('desktopapp.window.QtCore.QProcess') as process:
-            for action in ('look_install', 'sound_off'):
+            for action in ('direct_fl23_enable', 'sound_off'):
                 window.launch(action, {'workspace': 'offline-mocked'})
                 request = json.loads((window.current_job / 'request.private.json').read_text())
                 self.assertTrue(request['arguments']['power_confirmed'])
@@ -143,17 +144,15 @@ class PowerProgressTests(unittest.TestCase):
                 window.process = None
         self.assertEqual(question.call_count, 2)
 
-    def test_lut_worker_forwards_confirmation_instead_of_fake_charge(self):
-        work = self.root / 'look'
-        work.mkdir()
-        (work / 'job.private.json').write_text('{"phase":"AWAITING_RELOAD"}')
-        args = {'workspace': str(work), 'power_confirmed': True}
-        with patch('looktool.devicecli.main', return_value=0) as backend:
-            worker.run('look_install', args, self.root)
-        argv = backend.call_args.args[0]
-        self.assertIn('--power-confirmed', argv)
-        self.assertNotIn('--battery-percent', argv)
-        self.assertIsNone(json.loads((self.root / 'power-confirmation.private.json').read_text())['battery_percent'])
+    def test_worker_keeps_confirmation_without_fake_battery_report_or_duplicate_file(self):
+        args = {'workspace': str(self.root / 'look'), 'power_confirmed': True, 'firmware': '2.01'}
+        obj=Mock();obj.root=Path(args['workspace'])
+        obj.run_direct.return_value={'mode':'fl23_enable','phase':'AWAITING_RELOAD'}
+        with patch('looktool.direct.DirectJob',return_value=obj), redirect_stdout(io.StringIO()) as output:
+            worker.run('direct_fl23_enable', args, self.root)
+        self.assertTrue(obj.run_direct.call_args.kwargs['power_confirmed'])
+        self.assertNotIn('Power:',output.getvalue())
+        self.assertFalse((self.root/'power-confirmation.private.json').exists())
 
     def test_missing_confirmation_stops_before_any_camera_dispatch(self):
         for action in jobs.POWER_ACTIONS:
@@ -181,26 +180,25 @@ class PowerProgressTests(unittest.TestCase):
             reload_popup.assert_not_called()
             process.return_value.start.assert_called_once()
 
-    def test_main_factory_button_routes_accounted_failure_to_continuation(self):
+    def test_main_factory_button_ignores_old_failure_and_starts_fresh(self):
         window = self.window()
         failed = self.root / 'original-failure'
         failed.mkdir()
         (failed / 'direct.private.json').write_text('{}')
         window.fields['factory_failed_work'].setText(str(failed))
-        # A second failed full reset must not replace the selected original.
+        # Both records remain evidence, not prerequisites for the new request.
         latest = self.root / 'second-attempt'
         latest.mkdir()
         (latest / 'direct.private.json').write_text('{"phase":"NEEDS_REVIEW","journal":[]}')
         window.settings['factory_direct_work'] = str(latest)
-        with patch('looktool.factoryrecover.pending', return_value=(failed.resolve(), {'phase': 'NEEDS_REVIEW'})), \
-             patch.object(W.QMessageBox, 'question', return_value=W.QMessageBox.Yes) as question, \
+        with patch.object(W.QMessageBox, 'question', return_value=W.QMessageBox.Yes) as question, \
              patch('desktopapp.window.QtCore.QProcess'):
             window.launch('direct_factory_reset', {'workspace': str(self.root / 'next'), 'firmware': '2.01'})
         request = json.loads((window.current_job / 'request.private.json').read_text())
-        self.assertEqual(request['action'], 'direct_resume_factory')
-        self.assertEqual(request['arguments']['failed_workspace'], str(failed.resolve()))
+        self.assertEqual(request['action'], 'direct_factory_reset')
+        self.assertNotIn('failed_workspace', request['arguments'])
         self.assertTrue(request['arguments']['power_confirmed'])
-        self.assertIn('이미 복원된 내용은 다시 쓰지 않습니다', question.call_args.args[2])
+        self.assertIn('移除项目程序修改', question.call_args.args[2])
 
     def test_cancelling_auto_continuation_preserves_original_selection(self):
         window = self.window()
@@ -209,8 +207,7 @@ class PowerProgressTests(unittest.TestCase):
         (failed / 'direct.private.json').write_text('{}')
         window.fields['factory_failed_work'].setText(str(failed))
         window.settings['factory_direct_work'] = str(failed)
-        with patch('looktool.factoryrecover.pending', return_value=(failed.resolve(), {'phase': 'NEEDS_REVIEW'})), \
-             patch.object(W.QMessageBox, 'question', return_value=W.QMessageBox.Cancel), \
+        with patch.object(W.QMessageBox, 'question', return_value=W.QMessageBox.Cancel), \
              patch.object(jobs, 'new_job') as new_job:
             window.launch('direct_factory_reset', {'workspace': 'not-started'})
         new_job.assert_not_called()
@@ -223,10 +220,10 @@ class PowerProgressTests(unittest.TestCase):
         with patch('desktopapp.window.sys.platform', 'win32'):
             for choice, proceed in (('drivers', False), ('cancel', False), ('continue', True)):
                 with self.subTest(choice=choice), patch.object(window, 'ask_drivers_first', return_value=choice) as ask:
-                    window.nav.setCurrentRow(0)
+                    window.select_page(0)
                     self.assertEqual(window.drivers_first(args), proceed)
                     ask.assert_called_once()
-                    self.assertEqual(window.nav.currentRow(), 1 if choice == 'drivers' else 0)
+                    self.assertEqual(window.pages.currentIndex(), 1 if choice == 'drivers' else 0)
             # A verified connection, or an installation already in progress, is not asked again.
             with patch.object(window, 'ask_drivers_first') as ask:
                 window.settings['connection_verified'] = True
@@ -269,10 +266,10 @@ class PowerProgressTests(unittest.TestCase):
         self.assertEqual(request['action'], 'direct_verify')
         self.assertTrue(request['arguments']['factory_verify'])
         window.process = None
-        with self.assertRaisesRegex(ValueError, '이전 백업 복원 기록이 없'):
+        with self.assertRaisesRegex(ValueError, '没有旧备份恢复记录'):
             worker.run('restore_verify', {'workspace': str(self.root / 'unused-recovery')}, self.root)
 
-    def test_completed_continuation_is_verified_first_with_rewrite_fallback(self):
+    def test_completed_old_task_does_not_redirect_new_restore_to_verification(self):
         window = self.window()
         failed, completed = self.root / 'old-failure', self.root / 'completed'
         failed.mkdir(); completed.mkdir()
@@ -281,16 +278,13 @@ class PowerProgressTests(unittest.TestCase):
             'resume_from': str(failed), 'phase': 'AWAITING_RELOAD'}))
         window.settings['factory_direct_work'] = str(completed)
         window.fields['factory_failed_work'].setText(str(failed))
-        with patch('looktool.factoryrecover.pending', return_value=(completed.resolve(), {'phase': 'AWAITING_RELOAD'})), \
-             patch.object(W.QMessageBox, 'question', return_value=W.QMessageBox.Yes) as question, \
+        with patch.object(W.QMessageBox, 'question', return_value=W.QMessageBox.Yes) as question, \
              patch('desktopapp.window.QtCore.QProcess'):
             window.launch('direct_factory_reset', {'workspace': 'not-started'})
-        # The worker verifies the finished restore first and writes only if
-        # the camera changed since, so the power confirmation is required.
-        self.assertIn('먼저 읽기 전용으로 확인', question.call_args.args[2])
+        self.assertIn('移除项目程序修改', question.call_args.args[2])
         request = json.loads((window.current_job / 'request.private.json').read_text())
-        self.assertEqual(request['action'], 'direct_resume_factory')
-        self.assertEqual(request['arguments']['failed_workspace'], str(completed.resolve()))
+        self.assertEqual(request['action'], 'direct_factory_reset')
+        self.assertNotIn('failed_workspace', request['arguments'])
         self.assertTrue(request['arguments']['power_confirmed'])
 
     def test_restore_after_loaded_recovery_starts_fresh_write_not_old_verification(self):
@@ -317,7 +311,7 @@ class PowerProgressTests(unittest.TestCase):
     def test_live_log_streams_partial_utf8_without_duplicates(self):
         path = self.root / 'log'
         tail = drivers.LiveLog(path)
-        text = '카메라 드라이버 제거 중\n'
+        text = '正在卸载相机驱动\n'
         raw = text.encode('utf-8')
         output = io.StringIO()
         with redirect_stdout(output):
@@ -330,7 +324,7 @@ class PowerProgressTests(unittest.TestCase):
         self.assertEqual(output.getvalue(), text)
 
     def test_driver_output_decode_and_raw_record(self):
-        message = '드라이버 제거 완료'
+        message = '驱动卸载完成'
         self.assertEqual(drivers.decode_windows_output(message.encode('utf-8')), message)
         self.assertEqual(drivers.decode_windows_output(message.encode('utf-16')), message)
         result = SimpleNamespace(stdout=message.encode('utf-8'), stderr=b'', returncode=0)
@@ -351,7 +345,7 @@ class PowerProgressTests(unittest.TestCase):
         window.poll_job()
         self.assertIsNone(window.process)
         self.assertEqual(window.progress.value(), 100)
-        self.assertIn('완료', window.status.text())
+        self.assertIn('完成', window.status.text())
 
     def test_waiting_reload_popup_is_after_worker_cleanup_and_never_accepts_photos(self):
         for action, phase, mode in (('setup_all','WAIT_RELOAD','install_all'),
@@ -373,7 +367,7 @@ class PowerProgressTests(unittest.TestCase):
                     window.finished(0, None)
                     window.finished(0, None)
                 popup.assert_called_once()
-                self.assertIn('확인 버튼을 누를 필요는 없습니다' if mode=='fl23_enable' else '배터리 최소 1분 분리', window.status.text())
+                self.assertIn('无需再点核对' if mode=='fl23_enable' else '取电池至少 1 分钟', window.status.text())
                 self.assertEqual(window.progress.value(),70 if action=='setup_all' else 100)
 
     def test_failed_or_already_loaded_job_does_not_prompt_power_removal(self):
@@ -397,27 +391,27 @@ class PowerProgressTests(unittest.TestCase):
                 window.process=Mock()
                 def popup(*args):
                     self.assertIsNone(window.process)
-                    self.assertIn('미리 듣기' if action=='sound_audition' else '저장이 아직 시작되지 않았습니다',args[1])
-                    self.assertIn('카메라 전원을 켜 둔 상태로 유지' if action=='sound_audition' else '이번에는',args[2])
+                    self.assertIn('试听' if action=='sound_audition' else '保存尚未开始',args[1])
+                    self.assertIn('保持相机开机' if action=='sound_audition' else '本次没有',args[2])
                 with patch.object(W.QMessageBox,'information',side_effect=popup) as notice, \
                      patch.object(window,'show_reload_guide') as cold:
                     window.finished(0,None)
                     window.finished(0,None)
                     notice.assert_called_once()
                     cold.assert_not_called()
-                self.assertIn('미리 듣기가 준비되었습니다' if action=='sound_audition' else '대기 중',window.status.text())
+                self.assertIn('试听已准备好' if action=='sound_audition' else '等待操作',window.status.text())
 
     def test_reload_guide_has_order_wait_and_readonly_explanation(self):
         from desktopapp import reloadguide
         text = reloadguide.text(mode='fl23_enable')
-        steps = ['1. 카메라의 USB', '2. 카메라 액세스 램프가 깜박임을 멈출 때까지', '3. 카메라 전원 스위치를 OFF로',
-                 '4. 배터리를 빼서', '5. 배터리를 다시 넣고 전원을 켭니다']
+        steps = ['1. 拔掉相机 USB', '2. 等待相机存取灯停止闪烁', '3. 将相机电源拨到 OFF',
+                 '4. 取下电池', '5. 装回电池并开机']
         self.assertEqual(sorted(text.index(step) for step in steps), [text.index(step) for step in steps])
-        self.assertIn('최소 1분간 기다립니다', text)
-        self.assertIn('앞서 공장 복원', text)
-        self.assertIn('다시 플래시하지 않습니다', reloadguide.text(setup=True))
-        self.assertIn('다시 컴퓨터에 연결해 확인할 필요는 없', text)
-        self.assertIn('설치 계속', reloadguide.text(setup=True))
+        self.assertIn('至少等待 1 分钟', text)
+        self.assertIn('此前恢复原厂', text)
+        self.assertIn('不会再刷一次', reloadguide.text(setup=True))
+        self.assertIn('不必再接电脑点击核对', text)
+        self.assertIn('继续安装', reloadguide.text(setup=True))
 
     def test_names_only_pause_shows_exact_instructions_and_never_claims_installed(self):
         from desktopapp import reloadguide
@@ -428,9 +422,9 @@ class PowerProgressTests(unittest.TestCase):
         with patch.object(window,'show_reload_guide') as popup:window.finished(0,None)
         popup.assert_called_once_with(setup=True,mode='resource_reload')
         self.assertEqual(window.progress.value(),40)
-        self.assertIn('프로그램은 아직 쓰지 않았습니다',window.status.text())
+        self.assertIn('程序尚未写入',window.status.text())
         text=reloadguide.text(setup=True,mode='resource_reload')
-        self.assertIn('아직 촬영할 필요는 없습니다',text);self.assertIn('이름을 다시 쓰지 않',text)
+        self.assertIn('先不用拍照',text);self.assertIn('不重复写名称',text)
 
 
 if __name__ == '__main__':

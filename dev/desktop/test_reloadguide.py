@@ -9,11 +9,9 @@ class ReloadGuideTests(unittest.TestCase):
             ('direct_fl23_disable','AWAITING_RELOAD'), ('direct_look_import','AWAITING_RELOAD'),
             ('direct_slot_default','AWAITING_RELOAD'), ('direct_factory_reset','AWAITING_RELOAD'),
             ('direct_resume_factory','AWAITING_RELOAD'), ('restore','RESTORED_AWAITING_RELOAD'),
-            ('restore_auto','RESTORED_AWAITING_RELOAD'), ('look_install','AWAITING_RELOAD'),
-            ('look_restore','RESTORED_AWAITING_RELOAD'), ('fl23_install','installed_pending_cold_start'),
+            ('restore_auto','RESTORED_AWAITING_RELOAD'),
             ('sound_on','written'), ('sound_off','restored'), ('sound_install','installed_cold_test_pending'),
             ('sound_restore_sound','restored_cold_test_pending')]
-        cases += [('sound_confirm', phase) for phase in reloadguide.SOUND_PHASES['sound_confirm']]
         for action, phase in cases:
             with self.subTest(action=action, phase=phase):
                 self.assertTrue(reloadguide.required(action, dict(phase=phase)))
@@ -29,34 +27,25 @@ class ReloadGuideTests(unittest.TestCase):
             with self.subTest(action=action):self.assertFalse(reloadguide.required(action, dict(phase=phase)))
         self.assertFalse(reloadguide.required('sound_on', dict(phase='written', adopted_existing_enabled=True)))
 
-    def test_sound_confirmation_instructions_preserve_the_audition_sequence(self):
-        text = reloadguide.text(mode='sound_confirm')
-        self.assertIn('임시 미리 듣기를 지우고 원래 소리로 복원', text)
-        self.assertIn('전원 차단으로 원래 소리 복원됨, 복원 완료 기록', text)
-        self.assertIn('최소 1분간 기다립니다', text)
-
     def test_audition_popup_keeps_power_until_listening_not_cold_reload(self):
         result=dict(phase='temporary_pcm_registered_cold_reload_required_after_test')
         self.assertFalse(reloadguide.required('sound_audition',result))
         notice=reloadguide.sound_notice('sound_audition',result)
-        for phrase in ('카메라 전원을 켜 둔 상태로 유지','전원을 끄거나','전자 셔터','미리 듣기 정상 확인','원래 소리로 먼저 복원할 필요 없이','현재 커스텀 사운드 저장'):
+        for phrase in ('전원을 켠 상태로','전자 셔터','배터리를 최소 1분','임시 효과음이 사라지고','이전 소리로 돌아옵니다','선택한 셔터에 저장'):
             self.assertIn(phrase,notice['text'])
-        self.assertIn('설명을 닫을 뿐',notice['text'])
+        self.assertNotIn('기록',notice['text']);self.assertNotIn('미리 듣기 확인',notice['text'])
 
     def test_install_prerequisites_have_distinct_guidance_not_failure_or_fake_completion(self):
         for phase in ('sound_conversion_required',):
             notice=reloadguide.sound_notice('sound_install',dict(phase=phase))
-            self.assertIn('저장이 아직 시작되지 않았습니다',notice['title'])
-            self.assertIn('대기 중',notice['status'])
-        notice=reloadguide.sound_notice('sound_confirm',dict(phase='owner_confirmed_audio_cold_reload_required'))
-        self.assertIn('전원을 끄거나 복원을 기록할 필요 없이',notice['text'])
+            self.assertIn('저장을 시작하지 못했습니다',notice['title'])
+            self.assertIn('작업 대기',notice['status'])
         for phase in ('needs_review','installed_cold_test_pending'):
             self.assertIsNone(reloadguide.sound_notice('sound_install',dict(phase=phase)))
 
 
-def test_setup_reload_names_continue_button():
-    for mode in (None,'resource_reload'):
-        message=reloadguide.text(setup=True,mode=mode)
-        assert '설치 계속' in message
-        assert '지난 설치 계속' not in message
-        assert 'USB를 다시 연결' in message
+def test_generic_instructions_need_no_manual_confirmation():
+    message=reloadguide.text()
+    assert '최소 1분 이상 기다리세요'in message
+    assert '설치 계속'not in message
+    assert '원본 소리로 복구됨, 복구 완료 기록'not in message

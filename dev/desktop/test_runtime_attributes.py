@@ -27,7 +27,7 @@ def test_only_selected_setting_copies_can_take_the_selected_value(key,value):
     after=deepcopy(before);data=bytearray(after[0][key+1].data)
     data[0]=data[5]=value;after[0][key+1]=Prop(bytes(data),0xc0)
     core=modules()[1]
-    with pytest.raises(ValueError,match='추가 설정 변경'):
+    with pytest.raises(ValueError,match='추가 설정 변경|額外設定變動'):
         devicesettings.compare(before,after,{},core)
     changes=runtimebindings.setting_array_changes(before,after,{key:value})
     assert changes=={key+1:bytes(data)}
@@ -91,7 +91,7 @@ def completed_array_failure():
         'native_stage_intent','native_intent','native_extra_result','native_result_verified','native_cleanup_verified']]
     tail[3]['result']=result
     return dict(schema='a7c2-direct-job/1',mode='install_all',phase='NEEDS_REVIEW',
-        failed_during='RESTORING_SETTINGS',error='추가 설정 변경 발견: chip0/0x2cf1288. 기록을 보존한 뒤 확인하세요',
+        failed_during='RESTORING_SETTINGS',error='發現額外設定變動：chip0/0x2cf1288，請保存紀錄後檢查',
         program_builds=[dict(windows=65),dict(windows=47)],bundle_options={},identity={'model':'ILCE-7CM2'},
         journal=[dict(event='native_result_verified',stage='checkpoint.staged.so',mode=1,result=dict(windows=n))
                  for n in [65,47]]+[dict(event='complete_program_and_name_bytes_verified')]+tail)
@@ -113,8 +113,11 @@ def test_only_the_completed_72_failure_can_continue(fault):
 
 @pytest.mark.parametrize('changed',['none','program','name'])
 @pytest.mark.parametrize('cleanup_pending',[False,True])
-def test_settings_continuation_cannot_invoke_program_or_name_writers(tmp_path,changed,cleanup_pending):
+@pytest.mark.parametrize('rejected_key',[0x02cf1288,0x02cf191c,0x02cf191d,0x02cf196f,0x02cf1970,
+    0x02cf1492,0x02cf1494,0x02cf1496,0x02cf1498,0x02cf149a,0x02cf149c])
+def test_settings_continuation_cannot_invoke_program_or_name_writers(tmp_path,changed,cleanup_pending,rejected_key):
     old=tmp_path/'old';old.mkdir();state=completed_array_failure()
+    state['error']='發現額外設定變動：chip0/'+hex(rejected_key)
     if cleanup_pending:
         state.update(names_cleanup_pending=True,forward_name_build={'marker':'previous-name-transaction'})
         (old/'names').mkdir();(old/'names/names.private.h').write_bytes(b'private-native-header')

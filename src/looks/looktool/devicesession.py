@@ -1,16 +1,17 @@
 """Lazy optional USB access for explicit LUT device commands only."""
-import importlib,struct,sys,time
+import importlib,sys,time
 from pathlib import Path
 from . import firmware
 from .nativebuild import ROOT
 
-TEMP_NAMES={'libJit.so','lut-program-staged.so','lut-names-staged.so','lut-runtime-staged.so',
+TEMP_NAMES={'libJit.so','lut-program-staged.so','lut-names-staged.so','lut-runtime-staged.so','resource.chunk',
+    'a7c2.trust.staged.so','a7c2.trust.result','a7c2.trust.chunk',
     'portrait.staged.so','portrait.request','portrait.result',
     'a7c2.install.request','a7c2.install.result','a7c2.names.request','a7c2.names.result',
     'a7c2.wbi.request','a7c2.wbi.result','a7c2.runtime.result','a7c2.probe.result'}
 
 def modules():
-    folder=ROOT/('src/camera_runtime' if (ROOT/'src/camera_runtime').is_dir() else 'src/fl23');sys.path[:0]=[str(folder),str(folder/'vendor')]
+    folder=ROOT/('src/camera_runtime' if (ROOT/'src/camera_runtime').is_dir() else 'src/fl23');sys.path[:0]=[str(folder),str(ROOT/'src/fl23/vendor')]
     transport=importlib.import_module('transport');core=importlib.import_module('core')
     if Path(transport.__file__).resolve()!=folder/'transport.py' or Path(core.__file__).resolve()!=folder/'core.py':
         raise ValueError('Unexpected camera transport module already loaded')
@@ -45,7 +46,7 @@ class Camera:
             if sys.platform=='darwin':
                 # The camera may be showing its USB mode menu; MDHan waits 60 s.
                 from macos_host import MSC_PROMPT,NORMAL_RETURN_SECONDS
-                print('카메라의 일반 USB 연결을 기다리는 중(최대 %d초).'%NORMAL_RETURN_SECONDS+MSC_PROMPT,flush=True)
+                print('카메라 일반 USB 연결 대기 중(최대 %d초). '%NORMAL_RETURN_SECONDS+MSC_PROMPT,flush=True)
                 wait=NORMAL_RETURN_SECONDS
             deadline=time.monotonic()+wait
             while detected is None and time.monotonic()<deadline:
@@ -70,14 +71,14 @@ class Camera:
                 self.link=open_service(transport);self.identity_pending=True
         else:
             if self.allow_service_resume and self.expected and self.expected.get('model')==self.core.MODEL:
-                print('일반 USB ID가 나타나지 않았습니다. 기존 서비스 세션의 본체 시리얼만 읽어 확인한 뒤 이어 가며, 다시 인증하지 않습니다.',flush=True)
+                print('일반 USB ID가 감지되지 않아 기존 서비스 세션의 본체 시리얼만 읽어 대조 후 이어갑니다(재인증 없음).',flush=True)
                 self.link=transport.RecoverySession(self.expected);self.link.__enter__()
                 self.identity=dict(self.link.identity,identification_method='recorded-body-existing-service')
                 self.service_only=False
                 return self
-            raise ValueError('카메라가 일반 "대용량 저장장치" ID로 연결되지 않았습니다(지난 서비스 모드 054C:0336에 머물러 있을 수 있음). '
-                             'USB를 뽑고 전원을 끈 뒤 배터리를 약 1분간 분리했다가, 다시 켜서 대용량 저장장치를 선택하고 USB를 연결한 뒤 다시 시도하세요. 이번에는 카메라에 쓰지 않았습니다.'
-                             ' (Normal Mass Storage USB serial is required for body binding)')
+            raise ValueError('카메라가 일반 "대용량 저장장치" ID로 연결되지 않았습니다(이전 서비스 모드 054C:0336에 머물러 있을 수 있음). '
+                             'USB를 뽑고 전원을 끈 뒤 배터리를 약 1분간 분리했다가 다시 켜서 대용량 저장장치를 선택하고 USB를 연결해 재시도하세요(카메라에 쓰지 않음). '
+                             '(Normal Mass Storage USB serial is required for body binding)')
         try:
             self.identity=dict(self.link.identity,usb_serial_sha256=usb_serial)
             if self.identity_pending and self.expected and self.expected.get('model')==self.core.MODEL:
@@ -101,8 +102,8 @@ class Camera:
     def read(self,path,missing=False):
         try:return self.link.read('/tmp/jiritsu/../../'+path.lstrip('/'),missing)
         except BaseException:
-            # Name the file; a channel error is otherwise reported generically.
-            print('카메라 파일을 읽는 중 USB 통신 오류: '+path,flush=True)
+            # A camera-side file error is not necessarily a USB failure.
+            print('카메라 파일 읽기 실패: '+path,flush=True)
             raise
     def temp_read(self,name,missing=False):
         if name not in TEMP_NAMES:raise ValueError('Unowned temporary name')
@@ -111,10 +112,10 @@ class Camera:
         if self.service_only:raise ValueError('Service-only recovery is read-only; reconnect normal USB identity before new execution')
         if not self.programs_pinned:raise ValueError('Verify complete source programs before native execution')
         if self.identity_pending:
-            manifest=self.core.assets()
-            if name not in ['lut-runtime-staged.so','libJit.so'] or firmware.sha(data)!=manifest['files']['runtime.so']:
+            expected=(self.core.BASE/'assets/runtime.so').read_bytes()
+            if name not in ['lut-runtime-staged.so','libJit.so'] or data!=expected:
                 raise ValueError('Only the pinned read-only model/runtime probe is allowed before model confirmation')
-        if name not in TEMP_NAMES or not data or len(data)>65536:raise ValueError('Invalid job temporary data')
+        if name not in TEMP_NAMES or not data or len(data)>(1048576 if name=='resource.chunk' else 65536):raise ValueError('Invalid job temporary data')
         self.link.select('/tmp/jiritsu/'+name);self.link.jiritsu(16,b'\0\xff\0'+data)
     def temp_remove(self,name):
         if name not in TEMP_NAMES:raise ValueError('Unowned temporary name')
@@ -153,7 +154,7 @@ def clear_stale_probe(camera,record):
     if camera.temp_read(probe,True)!=raw:raise ValueError('Temporary state changed during cleanup: '+probe)
     camera.temp_remove(probe)
     if camera.temp_read(probe,True) is not None:raise ValueError('Temporary cleanup incomplete: '+probe)
-    print('지난 읽기 전용 검사가 남긴 보고서를 정리했습니다(카메라 내용에는 영향 없음). 이번 작업을 계속합니다.',flush=True)
+    print('지난 읽기 전용 검사에서 남은 보고서를 정리했으며(카메라 내용에 영향 없음) 이번 작업을 계속합니다.',flush=True)
 
 def invoke(camera,blob,*,stage,request,result,contents,mode,decode,record,save_raw,extras=()):
     """One invocation, never retries or cleans an unknown operation."""
@@ -163,35 +164,43 @@ def invoke(camera,blob,*,stage,request,result,contents,mode,decode,record,save_r
         if camera.temp_read(name,True) is not None:raise ValueError('Existing temporary state needs recovery: '+name)
     if camera.read('/etc/ld.so.preload',True):raise ValueError('Existing preload configuration requires inspection')
     expected={stage:blob,'libJit.so':blob}
-    record('native_stage_intent',stage=stage,result=result,mode=mode,worker_sha256=firmware.sha(blob),request=request,contents_hex=contents.hex() if contents else None)
+    worker_sha=firmware.sha(blob)
+    record('native_stage_intent',stage=stage,result=result,mode=mode,worker_sha256=worker_sha,request=request,contents_hex=contents.hex() if contents else None)
     camera.temp_write(stage,blob)
     if camera.temp_read(stage)!=blob:raise ValueError('Worker staging readback differs')
     if request is not None:
         expected[request]=contents;camera.temp_write(request,contents)
         if camera.temp_read(request)!=contents:raise ValueError('Request staging readback differs')
-    record('native_intent',stage=stage,result=result,mode=mode,worker_sha256=firmware.sha(blob))
+    record('native_intent',stage=stage,result=result,mode=mode,worker_sha256=worker_sha)
     try:
         camera.temp_write('libJit.so',blob)
         raw=camera.temp_read(result);save_raw(raw)
         parsed=decode(raw)
+        expected[result]=raw
+        for extra in extras:
+            value=camera.temp_read(extra)
+            extra_info=None
+            if extra=='a7c2.probe.result':
+                extra_info=camera.core.parse_native('probe',value)
+                if isinstance(parsed,dict) and isinstance(extra_info,dict):
+                    parsed['usr_mount_readonly']=extra_info.get('usr_mount_readonly')
+            expected[extra]=value
+            record('native_extra_result',name=extra,sha256=firmware.sha(value),details=extra_info)
+        record('native_result_verified',stage=stage,mode=mode,result=parsed)
+        # Account for the whole namespace before deleting the first report.
+        for name in names:
+            actual=camera.temp_read(name,True)
+            if actual is not None and actual!=expected[name]:
+                raise ValueError('Preserve unexpected temporary contents: '+name)
+        # Retain reports until the worker and request have been removed.
+        cleanup=[name for name in names if name not in (result,*extras)]+[result,*extras]
+        for name in cleanup:
+            actual=camera.temp_read(name,True)
+            if actual is not None:
+                if actual!=expected[name]:raise ValueError('Preserve unexpected temporary contents: '+name)
+                camera.temp_remove(name)
+            if camera.temp_read(name,True) is not None:raise ValueError('Temporary cleanup incomplete: '+name)
+        record('native_cleanup_verified',stage=stage,mode=mode)
     except BaseException:
         camera.mark_unknown();raise
-    expected[result]=raw
-    for extra in extras:
-        value=camera.temp_read(extra)
-        extra_info=None
-        if extra=='a7c2.probe.result':
-            extra_info=camera.core.parse_native('probe',value)
-            if isinstance(parsed,dict) and isinstance(extra_info,dict):
-                parsed['usr_mount_readonly']=extra_info.get('usr_mount_readonly')
-        expected[extra]=value
-        record('native_extra_result',name=extra,sha256=firmware.sha(value),details=extra_info)
-    record('native_result_verified',stage=stage,mode=mode,result=parsed)
-    for name in reversed(names):
-        actual=camera.temp_read(name,True)
-        if actual is not None:
-            if actual!=expected[name]:raise ValueError('Preserve unexpected temporary contents: '+name)
-            camera.temp_remove(name)
-        if camera.temp_read(name,True) is not None:raise ValueError('Temporary cleanup incomplete: '+name)
-    record('native_cleanup_verified',stage=stage,mode=mode)
     return parsed

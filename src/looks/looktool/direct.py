@@ -52,10 +52,13 @@ def color_regions():
     return result
 
 
-def plan(current, records, mode, *, factory=None, slot=None, look=None, name=None):
+def plan(current, records, mode, *, factory=None, slot=None, look=None, name=None,restore_voice=True):
     """Pure planning: preserve every field outside the declared project scope."""
     _, core = modules()
     ap, cp = current['appFw.so'], current['cpapp-b.bin']
+    from . import fixedbankcode
+    if mode=='factory_reset'and fixedbankcode.present(cp):
+        raise ValueError('This fixed firmware is restored by firmware reflashing')
     target = dict(current)
     wanted = [{}, {}]
     rename = None
@@ -67,13 +70,18 @@ def plan(current, records, mode, *, factory=None, slot=None, look=None, name=Non
     if mode == 'factory_reset':
         if factory is None:
             raise ValueError('Prepare the original Sony 2.01 reference first')
+        if factory.get('schema')=='a7c2-factory-layout/1':
+            raise ValueError('복구 레이아웃 매니페스트에 순정 바이트가 포함되어 있지 않습니다. 먼저 공식 펌웨어나 사용 가능한 동일 본체 원본 백업을 제공하세요')
         regional = factory.get('schema') == 'a7c2-factory-regions/1'
         for program in checkpoint.PROGRAM_PATHS:
             if regional:
                 spec = factory['programs'][program]
                 if factory['model'] != 'ILCE-7CM2' or factory['version'] != '2.01' or len(current[program]) != spec['bytes']:
                     raise ValueError('Original reference model/version/program size differs')
-                result = bytearray(current[program])
+                from . import fixedlooks
+                original=current[program]
+                if program=='appFw.so' and fixedlooks.present(original):original=fixedlooks.restore(original)
+                result = bytearray(original)
                 for region in spec['regions']:
                     raw = zlib.decompress(base64.b64decode(region['zlib_base64']))
                     at, size = region['offset'], region['bytes']
@@ -86,6 +94,10 @@ def plan(current, records, mode, *, factory=None, slot=None, look=None, name=Non
                     raise ValueError('Original and current program sizes differ')
                 target[program] = factory[program]
         wanted[0] = recipe_defaults(target['appFw.so'], range(1, 7))
+        from . import capturedefaults,voicelock
+        wanted[0].update(capturedefaults.mechanical(target['appFw.so'],records))
+        wanted[0].update(voicelock.settings(target['appFw.so'],records))
+        if voicelock.active(ap):target['appFw.so']=voicelock.patch(target['appFw.so'],not restore_voice)
         wanted[0].update({key: b'\0' for key in checkpoint.AP_KEYS})
         # The current selection must not keep pointing at a removed FL23 entry.
         row=struct.unpack_from('<8I',target['appFw.so'],0x57c6710-32)
@@ -111,20 +123,41 @@ def plan(current, records, mode, *, factory=None, slot=None, look=None, name=Non
         for filename in nameworker.filenames():
             key = 'resources/' + filename
             target[key] = resources.before_custom(current[key])
+    elif mode in ('voice_disable','voice_unlock'):
+        from . import voicelock
+        target['appFw.so']=voicelock.patch(ap,mode=='voice_disable')
+        wanted[0].update(voicelock.settings(ap,records))
+    elif mode in ('preview_native', 'preview_legacy', 'preview_pending'):
+        from . import uploadgate, uploadpending
+        base = uploadpending.normalize(cp) if mode == 'preview_pending' or uploadpending.active(cp) else cp
+        identity = device_layout.structural(ap, base)
+        if identity.get('first_install') or not identity['mask']:
+            raise ValueError('이 테스트는 커스텀 LUT가 이미 설치된 카메라 전용입니다. 이번에는 쓰지 않았습니다.')
+        change = {'preview_native': uploadgate.restore, 'preview_legacy': uploadgate.restore_legacy_for_test,
+                  'preview_pending': uploadpending.install}[mode]
+        target['cpapp-b.bin'] = change(base)
+    elif mode in ('wb_enable', 'wb_disable'):
+        from . import whitebalance
+        target['cpapp-b.bin'] = whitebalance.plan(cp, mode == 'wb_enable')
     elif mode in ('vertical_enable', 'vertical_disable'):
         from .verticalpersist import field
         wanted[0].update(field(ap, records, mode == 'vertical_enable'))
-    elif mode=='sound_restore':
+    elif mode in ('sound_restore','sound_reset'):
         import sys
         sys.path.insert(0,str(nativebuild.ROOT/'src/shutter_sound'))
         import boot_sound
         target['appFw.so']=boot_sound.restore_plan(ap)[0]
-    elif mode in ('sound_enable','sound_disable'):
+        if mode=='sound_reset':
+            import candidate
+            target.update(candidate.disable(target['appFw.so'],cp))
+    elif mode in ('sound_enable','sound_disable','sound_mechanical_enable','sound_mechanical_disable'):
         import sys
         sys.path.insert(0,str(nativebuild.ROOT/'src/shutter_sound'))
         import candidate
-        desired=mode=='sound_enable'
-        target.update(candidate.patch(ap,cp) if desired else candidate.disable(ap,cp))
+        if mode.startswith('sound_mechanical_'):
+            target.update(candidate.mechanical(ap,cp,mode=='sound_mechanical_enable'))
+        else:
+            target.update(candidate.patch(ap,cp) if mode=='sound_enable' else candidate.disable(ap,cp))
     elif mode == 'fl23_enable':
         import compat
         target.update(compat.plan(ap, cp, '2.01', transitions=False)[2])
@@ -150,10 +183,10 @@ def plan(current, records, mode, *, factory=None, slot=None, look=None, name=Non
     elif mode in ('slot_default', 'look_import'):
         identity = device_layout.structural(ap, cp)
         wanted[0] = recipe_defaults(ap, [slot])
-        bank = photoformat.extract_bank(cp, records[1][0x02a40001].data,
-            records[1][0x02a4000d].data, gamma_table_va=0x1209480,
-            regular_row=0, still_row=10, color_parameter=0)[0] if photoio.present(cp) else None
         if mode == 'slot_default':
+            bank = photoformat.extract_bank(cp, records[1][0x02a40001].data,
+                records[1][0x02a4000d].data, gamma_table_va=0x1209480,
+                regular_row=0, still_row=10, color_parameter=0)[0] if photoio.present(cp) else None
             raw = bytes(six.TABLE_BYTES)
             if identity['kind'] != 'legacy-six' and not identity.get('first_install'):
                 target.update(device_layout.deactivate(ap, cp, slot, raw, hash_checks=False, native_bank=bank, transitions=False)[2])
@@ -163,7 +196,7 @@ def plan(current, records, mode, *, factory=None, slot=None, look=None, name=Non
         else:
             from . import lookfile
             raw = lookfile.writer_document(look)
-            stage = look.get('native_photo')
+            stage = look.get('edit_native',look.get('native_photo'))
             base_cp = device_layout.replace(ap, cp, {slot: raw}, hash_checks=False, transitions=False)[2]['cpapp-b.bin'] if identity.get('first_install') else cp
             bank = photoformat.extract_bank(base_cp, records[1][0x02a40001].data,
                 records[1][0x02a4000d].data, gamma_table_va=0x1209480,
@@ -185,6 +218,11 @@ def plan(current, records, mode, *, factory=None, slot=None, look=None, name=Non
         from verticaltool import portraitlayout
         if portraitlayout.active(target['appFw.so']):
             target['appFw.so']=portraitlayout.references(target['appFw.so'],False)[0]
+    if mode == 'look_import':
+        # Desktop single-slot and combined installs use the owner-tested
+        # acknowledgment layout, including fresh stock/FL23 bootstraps.
+        from . import uploadpending
+        target['cpapp-b.bin'] = uploadpending.install(target['cpapp-b.bin'])
     return target, wanted, rename
 
 
@@ -220,18 +258,18 @@ class DirectJob(Rollback):
         self.state.update(values, phase=phase)
         write_json(self.state_path, self.state)
         restoring = self.state.get('mode') == 'factory_reset'
-        labels = {'READING': '현재 상태 읽기', 'PLANNED': '복원 계획 생성됨' if restoring else '선택한 작업의 쓰기 계획 생성됨',
-                  'RESTORING_NAMES': '이름 리소스 복원 및 확인' if restoring else '이름 리소스 확인',
-                  'RESTORING_SETTINGS': '공장 룩 설정 복원' if restoring else '선택한 설정 적용 및 확인',
-                  'PREPARING_RELOAD': '재로드 준비', 'PREFLIGHT_VERIFIED': '쓰기 전 검사 통과, 이제 변경 사항을 적용합니다',
-                  'WRITING': '선택한 작업을 적용하는 중', 'AWAITING_RELOAD': '리드백 완료, 전원 차단 후 재시작 대기',
-                  'LOADED': '로드 상태가 목표와 일치', 'COMPLETE': '완료', 'NEEDS_REVIEW': '중지되었습니다. 로그를 보존하고 결과를 확인하세요'}
-        labels.update(AWAITING_RESOURCE_RELOAD='이름이 기록되었습니다. 안내에 따라 전원을 완전히 끄고 다시 켠 뒤 프로그램 설치를 계속하세요',
-                      RESOURCE_RELOAD_VERIFIED='이름과 읽기 전용 마운트를 확인했습니다. 프로그램 설치를 계속할 수 있습니다')
+        labels = {'READING': '현재 상태 읽는 중', 'PLANNED': '복원 계획 생성 완료' if restoring else '선택한 작업의 쓰기 계획 생성 완료',
+                  'RESTORING_NAMES': '이름 리소스 복원 및 확인 중' if restoring else '이름 리소스 확인 중',
+                  'RESTORING_SETTINGS': '순정 룩 설정 복원 중' if restoring else '선택한 설정 적용 및 확인 중',
+                  'PREPARING_RELOAD': '재로드 준비 중', 'PREFLIGHT_VERIFIED': '쓰기 전 검사 통과 · 변경 적용 시작',
+                  'WRITING': '선택한 작업 적용 중', 'AWAITING_RELOAD': '리드백 완료 · 전원 차단 후 재시작 대기',
+                  'LOADED': '로드 상태가 목표와 일치함', 'COMPLETE': '완료', 'NEEDS_REVIEW': '중지됨 · 로그를 보존해 결과를 확인하세요'}
+        labels.update(AWAITING_RESOURCE_RELOAD='이름 쓰기 완료 · 안내에 따라 전원을 완전히 껐다 켠 뒤 프로그램 설치를 계속하세요',
+                      RESOURCE_RELOAD_VERIFIED='이름 및 읽기 전용 마운트 확인 완료 · 프로그램 설치 계속 가능')
         if phase=='AWAITING_RELOAD' and self.state.get('mode') in ('fl23_enable','fl23_disable'):
-            labels[phase] = 'FL23 작업 완료: 쓰기와 전체 리드백을 마쳤습니다. 재시작 후 적용되며, 확인 버튼을 누를 필요는 없습니다.'
+            labels[phase] = 'FL23 작업 완료: 쓰기 및 전체 리드백을 마쳤습니다. 재시작 후 적용되며 별도 확인은 필요 없습니다.'
         elif phase=='AWAITING_RELOAD' and restoring:
-            labels[phase]='복원이 아직 끝나지 않았습니다: 쓰기와 리드백은 끝났으며, 재시작 후 확인을 기다리는 중입니다'
+            labels[phase]='복원 미완료: 쓰기 및 리드백은 끝났으며 재시작 후 확인 대기 중'
         print(labels.get(phase, phase), flush=True)
 
     def settings(self, camera, before, wanted):
@@ -291,13 +329,18 @@ class DirectJob(Rollback):
         result = self.native(camera, 'purge', 5, build)
         self.record('stale_name_backups_removed', matched=result['matched'], removed=result['removed'])
         if result['removed']:
-            print('이전 작업이 남긴 이름 백업 %d개를 정리해 카메라 /usr 공간을 확보했습니다.' % result['removed'], flush=True)
+            print('이전 작업에서 남은 이름 백업 %d개를 정리해 카메라 /usr 공간을 확보했습니다.' % result['removed'], flush=True)
         return result
+
+    def cleanup_sound_resources(self,camera):
+        from .resourceworker import Resources
+        Resources(camera,self,'sound').delete()
+        self.state['private_sound_files_removed']=True
 
     def resume_install_settings(self,failed_workspace,*,power_confirmed):
         """Finish a known completed-program install, without a program writer."""
         from . import settingsresume,bundle
-        require_power(confirmed=power_confirmed)
+        power = require_power(confirmed=power_confirmed)
         prior_root,prior=settingsresume.source(failed_workspace)
         if self.root.exists() and any(self.root.iterdir()):
             raise ValueError('Use a fresh settings continuation directory')
@@ -305,7 +348,7 @@ class DirectJob(Rollback):
         self.state=dict(schema='a7c2-direct-job/1',mode='install_all',slot=None,name=None,
             job_id=uuid.uuid4().hex[:16],journal=[],backup_created=False,
             bundle_options=prior['bundle_options'],settings_resume_from=str(prior_root),program_builds=[],
-            power_confirmation=require_power(confirmed=True))
+            power_confirmation=power)
         if prior.get('names_cleanup_pending'):
             self.state.update(names_cleanup_pending=True,forward_name_build=prior['forward_name_build'])
             header=self.root/'names/names.private.h';header.parent.mkdir()
@@ -340,7 +383,7 @@ class DirectJob(Rollback):
                 if runtime['image_mode'].strip()=='2':
                     self.native(camera,'wbi',0);self.native(camera,'wbi',1)
             self.save('AWAITING_RELOAD',raw_profile_effective_since=datetime.now().isoformat(timespec='microseconds'))
-            print('프로그램과 이름이 모두 원래 설치 계획과 일치함을 확인했습니다. 설정과 재로드 준비만 이어서 하며, 프로그램은 다시 플래시하지 않았습니다.',flush=True)
+            print('프로그램과 이름이 모두 원래 설치 계획과 일치함을 확인해 설정과 재로드 준비만 이어서 진행합니다(프로그램 중복 쓰기 없음).',flush=True)
             return self.state
         except BaseException as exc:
             self.save('NEEDS_REVIEW',error=str(exc));raise
@@ -388,69 +431,11 @@ class DirectJob(Rollback):
             decode=lambda raw: nameworker.validate(raw, mode, build,allow_completed_busy=True), record=self.record,
             save_raw=lambda raw: self.raw('names-forward-' + str(mode) + '.bin', raw))
 
-    def resume_factory_names(self, failed_workspace, *, power_confirmed, factory_values):
-        """A new, user-selected continuation; completed program batches never run."""
-        from . import directresume
-        require_power(confirmed=power_confirmed)
-        prior_root, prior, raw = directresume.source(failed_workspace)
-        if self.root.exists() and any(self.root.iterdir()):
-            raise ValueError('Use a fresh continuation directory')
-        self.root.mkdir(parents=True, exist_ok=True)
-        self.state = dict(schema='a7c2-direct-job/1', mode='factory_reset', slot=None, name=None,
-            factory_path=prior['factory_path'], identity=prior['identity'], job_id=uuid.uuid4().hex[:16],
-            resume_from=str(prior_root), journal=[], backup_created=False,
-            power_confirmation=require_power(confirmed=True))
-        self.save('READING')
-        try:
-            with self.factory(prior['identity']) as camera:
-                current = self.capture(camera)
-                directresume.program_bytes(current, prior_root, prior)
-                target, wanted, _ = plan(current, camera.records(current['settings-ram.bin']),
-                    'factory_reset', factory=factory_values)
-                if any(current[p] != target[p] for p in checkpoint.PROGRAM_PATHS):
-                    raise ValueError('Factory program regions differ; continuation will not write programs')
-                prepared = self.settings(camera, current, wanted)
-                names = checkpointworker.build_names(current, target, self.root / 'worker', self.state['job_id'], self.zig)
-                directresume.cleanup(camera, prior_root, prior, raw, self.record)
-                from .factoryrecover import supersede_temporary
-                supersede_temporary(camera,self.root/'evidence/superseded-temporary',self.record)
-                self.prepare_vertical(camera)
-                runtime = self.native(camera, 'runtime', 0)
-                if runtime['image_mode'].strip() not in ('0', '2') or not runtime.get('boot_id', '').strip():
-                    raise ValueError('Runtime state is unavailable; no restoration started')
-                previous = next(r['result'] for r in prior['journal'] if r.get('event') == 'native_result_verified'
-                    and 'spans' in r.get('result', {}))
-                old_spans = {(s['offset'], s['length']): s['memory'] for s in previous['spans']}
-                for span in runtime['spans']:
-                    target_bytes = target['appFw.so'][span['offset']:span['offset'] + span['length']].hex()
-                    if span['disk'] != target_bytes or span['memory'] not in (target_bytes, old_spans.get((span['offset'], span['length']))):
-                        raise ValueError('Unexpected loaded application state; no restoration started')
-                self.state['source_boot_id'] = runtime['boot_id'].strip()
-                self.purge_stale_backups(camera)
-                if names:
-                    self.native(camera, 'names', 4, names)
-                self.save('PREFLIGHT_VERIFIED', program_builds=[], inverse_name_build=names, forward_name_build=None)
-                print('이름, 설정, 재로드 준비만 계속하며, 프로그램은 다시 쓰지 않습니다.', flush=True)
-                self.save('WRITING')
-                prepared=self.prepare_factory_settings(camera,prepared)
-                if names:
-                    self.native(camera, 'names', 2, names)
-                self.readback(camera, target)
-                self.restore_settings(camera, prepared)
-                if runtime['image_mode'].strip() == '2':
-                    self.native(camera, 'wbi', 0)
-                    self.native(camera, 'wbi', 1)
-            self.save('AWAITING_RELOAD')
-            print('이어 쓰기와 리드백은 끝났지만 복원은 아직 끝나지 않았습니다: USB와 다른 외부 전원을 분리하고, 액세스 램프가 깜박임을 멈출 때까지 기다린 뒤 정상적으로 전원을 끄고 화면과 램프가 완전히 꺼질 때까지 기다리세요. 배터리를 최소 1분간 분리했다가 다시 넣고 전원을 켠 뒤 USB를 다시 연결하고 "재시작 후 확인하고 복원 완료"를 누르세요.', flush=True)
-            return self.state
-        except BaseException as exc:
-            self.save('NEEDS_REVIEW', error=str(exc))
-            raise
 
     def run_direct(self, mode, *, version, power_confirmed, factory_values=None,
                    factory_path=None, slot=None, look_path=None, name=None, bundle_options=None,
-                   recovery_identity=None,recovery_source=None):
-        require_power(confirmed=power_confirmed)
+                   recovery_source=None,voice_source=None,restore_voice=True):
+        power = require_power(confirmed=power_confirmed)
         if version != '2.01':
             raise ValueError('Direct operations support ILCE-7CM2 2.01 only')
         if self.root.exists() and any(self.root.iterdir()):
@@ -465,37 +450,56 @@ class DirectJob(Rollback):
             from . import lookfile
             look = lookfile.read(look_path)
             lookfile.writer_document(look)
+            from .iconfile import reject_device_import
+            reject_device_import(look)
             (self.root / 'reference.a7look').write_bytes(Path(look_path).read_bytes())
         self.state = dict(schema='a7c2-direct-job/1', mode=mode, slot=slot, name=name,
             factory_path=factory_path, job_id=uuid.uuid4().hex[:16], journal=[], backup_created=False,
-            power_confirmation=require_power(confirmed=True))
+            power_confirmation=power)
+        if mode=='factory_reset':self.state['restore_voice']=restore_voice
         if mode=='factory_reset' and recovery_source:self.state['supersedes_workspace']=str(recovery_source)
         if mode == 'install_all':self.state['bundle_options'] = bundle_options
         self.save('READING')
         resource_pause=False
         try:
-            context=(self.recovery_session(recovery_identity) if mode=='factory_reset' and recovery_identity else self.factory())
-            with context as camera:
+            with self.factory() as camera:
                 self.state['identity'] = camera.identity
-                if mode in ('sound_enable','sound_disable','sound_restore'):
+                if mode=='factory_reset' and factory_values and factory_values.get('source_identity'):
+                    checkpoint.same_body(factory_values['source_identity'],camera.identity)
+                if mode in ('sound_enable','sound_disable','sound_restore','sound_reset','sound_mechanical_enable','sound_mechanical_disable'):
                     import sys
                     sys.path.insert(0,str(nativebuild.ROOT/'src/shutter_sound'))
                     from replacement import prepare_current
                     prepare_current(camera,self.root/'evidence/sound-current',mode)
-                if mode=='factory_reset':
-                    from .factoryrecover import supersede_temporary
+                else:
+                    from .requestcleanup import supersede_temporary
                     supersede_temporary(camera,self.root/'evidence/superseded-temporary',self.record)
                 current = self.capture(camera)
+                if mode=='factory_reset':
+                    from . import voicelock
+                    if restore_voice and voicelock.active(current['appFw.so']):
+                        if not voice_source:
+                            raise ValueError('음성 공간 정리가 활성화되어 있습니다. 먼저 Sony 공식 2.01 BODYDATA.DAT를 선택한 뒤 원클릭 복구를 실행하세요. '
+                                '음성 파일을 모두 복구해야 끄기 제한을 해제할 수 있으며 이번에는 프로그램을 아직 복구하지 않았습니다.')
+                        from .resourceworker import restore_voice as restore_voice_resources
+                        from .verticalresources import release
+                        _,reset_fields,_=plan(current,camera.records(current['settings-ram.bin']),
+                            'factory_reset',factory=factory_values,restore_voice=restore_voice)
+                        restore_voice_resources(camera,self,voice_source,
+                            before_restore=lambda:release(camera,self,current,wanted=reset_fields))
+                if mode in ('preview_native', 'preview_legacy', 'preview_pending'):
+                    from . import uploadgate
+                    self.state['preview_source_entry'] = current['cpapp-b.bin'][uploadgate.OFFSET:uploadgate.OFFSET + 4].hex()
                 if mode == 'install_all':
                     target, wanted, rename = bundle.plan(current, camera.records(current['settings-ram.bin']), bundle_options, bundle_rows)
                 else:
                     target, wanted, rename = plan(current, camera.records(current['settings-ram.bin']), mode,
-                        factory=factory_values, slot=slot, look=look, name=name)
+                        factory=factory_values, slot=slot, look=look, name=name,restore_voice=restore_voice)
                 # Preserve the independent saved calibration when reconstructing
                 # CP units; only the declared FL23 subranges use factory data.
                 prepared = self.settings(camera, current, wanted)
                 priority=(lambda row:(row[0],row[1])) if mode=='factory_reset' else None
-                if mode=='sound_restore':
+                if mode in ('sound_restore','sound_reset'):
                     import boot_sound
                     priority=boot_sound.restore_priority
                 programs = checkpointworker.build_programs(current, target, self.root / 'worker', self.zig,
@@ -521,7 +525,9 @@ class DirectJob(Rollback):
                 if runtime['image_mode'].strip() not in ('0', '2'):
                     raise ValueError('Unsupported retained image state')
                 self.prepare_vertical(camera)
-                planned_change = bool(mode=='sound_restore' or programs or inverse_names or (forward and not forward.get('unchanged'))
+                # A full reset must also discard temporary RAM sound registration,
+                # even when the program files already match the factory bytes.
+                planned_change = bool(mode in ('factory_reset','sound_restore','sound_reset') or programs or inverse_names or (forward and not forward.get('unchanged'))
                     or (self.vertical_stage and self.vertical_stage.needs_change)
                     or (mode == 'factory_reset' and runtime.get('usr_mount_readonly') is not True)
                     or prepared[1] != prepared[3] or prepared[2] != prepared[4])
@@ -535,8 +541,8 @@ class DirectJob(Rollback):
                         allowed.add(target['appFw.so'][span['offset']:span['offset'] + span['length']].hex())
                     if span['memory'] not in allowed or span['disk'] != expected:
                         if mode == 'factory_reset':
-                            raise ValueError('카메라가 아직 지난 쓰기 전에 로드된 프로그램을 실행 중이라 이번에는 쓰지 않았습니다. 먼저 USB를 뽑고 전원을 끈 뒤 배터리를 최소 1분간 분리했다가, '
-                                             '다시 켜서 USB를 연결하고 "재시작 후 확인하고 복원 완료"를 누르거나 다시 복원을 누르세요.')
+                            raise ValueError('카메라가 지난 쓰기 전에 로드된 프로그램을 아직 실행 중이므로 이번에는 쓰지 않았습니다. 먼저 USB를 뽑고 전원을 끈 뒤 배터리를 최소 1분 분리했다가 '
+                                             '다시 켜서 USB를 연결하고 재시작 후 확인하거나 복원을 다시 실행하세요.')
                         raise ValueError('Finish the previous cold reload before changing another feature')
                 for build in programs:
                     self.native(camera, 'program', 0, build)
@@ -555,8 +561,8 @@ class DirectJob(Rollback):
                 # Finish the resource transaction before any program edits;
                 # ENOSPC here must leave the previous program executable.
                 if forward and not forward.get('unchanged'):
-                    print('이름을 파일별로 갱신하는 중(총 %d개). 이름이 끝난 뒤에 프로그램을 씁니다.' % forward['count'] if forward.get('stream_install') else
-                          '먼저 이름 리소스를 쓰고, 성공한 뒤에 프로그램을 씁니다.', flush=True)
+                    print('파일별로 이름을 업데이트하는 중입니다(총 %d개). 이름 완료 후 프로그램에 씁니다.' % forward['count'] if forward.get('stream_install') else
+                          '먼저 이름 리소스를 기록하고 성공한 뒤 프로그램에 씁니다.', flush=True)
                     name_result=self.forward_names(camera, forward, 1)
                     self.state['names_cleanup_pending'] = not forward.get('stream_install',False)
                     self.save('WRITING')
@@ -573,7 +579,7 @@ class DirectJob(Rollback):
                     if mode in ('look_import','install_all','slot_default'):
                         prepared=self.prepare_look_settings(camera,prepared)
                     for index, build in enumerate(programs):
-                        print('프로그램 영역 배치 %d/%d 쓰는 중' % (index + 1, len(programs)), flush=True)
+                        print('프로그램 윈도우 배치 기록 중 %d/%d' % (index + 1, len(programs)), flush=True)
                         self.native(camera, 'program', 1, build)
                     for program, path in checkpoint.PROGRAM_PATHS.items():
                         if camera.read(path) != target[program]:
@@ -584,26 +590,25 @@ class DirectJob(Rollback):
                         name_result = self.native(camera, 'names', 2, inverse_names)
                         if name_result and name_result.get('readonly_deferred_busy'):
                             self.state['readonly_deferred_busy'] = True
-                            print('이름 내용은 완료되었지만 읽기 전용 마운트가 사용 중입니다. 설정과 재로드 준비를 마친 뒤 전원을 완전히 끄고 다시 켜서 마운트 상태를 확인해야 합니다.', flush=True)
+                            print('이름 내용은 완료되었지만 읽기 전용 마운트가 사용 중입니다. 설정과 재로드 준비 후 전원을 완전히 껐다 켜고 마운트 상태를 확인해야 합니다.', flush=True)
                     self.readback(camera, target)
                     self.save('RESTORING_SETTINGS')
                     self.restore_settings(camera, prepared)
-                    changed = planned_change
                     self.save('PREPARING_RELOAD')
-                    if changed and runtime['image_mode'].strip() == '2':
+                    if planned_change and runtime['image_mode'].strip() == '2':
                         self.native(camera, 'wbi', 0)
                         self.native(camera, 'wbi', 1)
-                    if not changed and self.vertical_stage:self.vertical_stage.verify_loaded()
-                    if not changed and mode=='factory_reset':
+                    if not planned_change and self.vertical_stage:self.vertical_stage.verify_loaded()
+                    if not planned_change and mode=='factory_reset':
                         self.state['readonly_after_reload_verified']=True
             if resource_pause:
                 self.save('AWAITING_RESOURCE_RELOAD')
-                print('모든 읽기/쓰기가 끝났습니다. 이름 68개를 전체 확인했으며, 프로그램과 레시피는 아직 쓰지 않았습니다. 이전 리소스가 아직 사용 중이라 전원을 완전히 끄고 다시 켜서 해제한 뒤 같은 버튼을 눌러 계속하세요. 이름은 다시 쓰지 않습니다.',flush=True)
+                print('모든 읽기와 쓰기가 끝났습니다. 68개 이름은 모두 확인되었으며 프로그램과 레시피는 아직 쓰지 않았습니다. 이전 리소스가 사용 중이므로 전원을 완전히 껐다 켜서 해제한 뒤 같은 버튼을 다시 눌러 이어가세요(이름 중복 쓰기 없음).',flush=True)
                 return self.state
-            self.save('AWAITING_RELOAD' if changed else 'LOADED', raw_profile_effective_since=datetime.now().isoformat(timespec='microseconds'))
-            if changed and mode in ('fl23_enable','fl23_disable'):
-                print('설치／끄기 작업이 끝났으며, 이후 쓸 단계가 없습니다. 아래의 전원 차단은 카메라가 기록된 프로그램을 로드하게 하기 위한 것이며, 컴퓨터에서의 확인은 선택입니다.',flush=True)
-            print('모든 읽기/쓰기가 끝났습니다. USB와 다른 외부 전원을 분리하고, 액세스 램프가 깜박임을 멈출 때까지 기다린 뒤 정상적으로 전원을 끄고 화면과 램프가 완전히 꺼질 때까지 기다리세요. 배터리를 최소 1분간 분리했다가 다시 넣고 전원을 켠 뒤 기능을 점검하고 확인하세요.' if changed else '디스크와 설정이 이미 목표와 일치하여 이번에는 다시 쓰지 않았습니다. 실제 미리보기, 사진, 소리는 카메라에서 직접 확인해야 합니다.', flush=True)
+            self.save('AWAITING_RELOAD' if planned_change else 'LOADED', raw_profile_effective_since=datetime.now().isoformat(timespec='microseconds'))
+            if planned_change and mode in ('fl23_enable','fl23_disable'):
+                print('설치／끄기 작업이 끝났으며 추가 쓰기 단계가 없습니다. 아래 전원 차단은 이미 기록된 프로그램을 카메라가 로드하도록 하기 위한 것이며 PC 확인은 선택입니다.',flush=True)
+            print('모든 읽기와 쓰기가 끝났습니다. USB와 외부 전원을 뽑고 액세스 램프 깜빡임이 멈추면 정상 종료해 화면과 램프가 완전히 꺼질 때까지 기다린 뒤, 배터리를 최소 1분 분리했다가 다시 넣고 켜서 기능을 확인하세요.' if planned_change else '디스크와 설정이 이미 목표와 일치해 이번에는 중복 쓰기하지 않았습니다. 실제 미리 보기·사진·사운드는 카메라에서 확인하세요.', flush=True)
             return self.state
         except BaseException as exc:
             self.save('NEEDS_REVIEW', error=str(exc))
@@ -612,7 +617,7 @@ class DirectJob(Rollback):
     def prepare_names_reload(self,failed_workspace,*,power_confirmed):
         """Recover the completed-name/RO-busy boundary without program writes."""
         from . import namespause
-        require_power(confirmed=power_confirmed)
+        power = require_power(confirmed=power_confirmed)
         prior_root,prior,raw=namespause.source(failed_workspace)
         if prior['phase']!='NEEDS_REVIEW':raise ValueError('Use the saved resource reload checkpoint')
         if self.root.exists() and any(self.root.iterdir()):raise ValueError('Use a fresh recovery directory')
@@ -620,7 +625,7 @@ class DirectJob(Rollback):
         self.state={k:v for k,v in prior.items() if k not in ('journal','phase','error','job_id')}
         self.state.update(job_id=uuid.uuid4().hex[:16],journal=[],resume_from=str(prior_root),
             program_source_workspace=str(prior_root),readonly_deferred_busy=True,names_cleanup_pending=False,
-            power_confirmation=require_power(confirmed=True))
+            power_confirmation=power)
         if prior['mode']=='look_import':
             (self.root/'reference.a7look').write_bytes((prior_root/'reference.a7look').read_bytes())
         self.save('READING');self.raw('names-forward-1.bin',raw)
@@ -639,7 +644,7 @@ class DirectJob(Rollback):
                 elif runtime['image_mode'].strip() not in ('0','2'):raise ValueError('Unknown retained image state')
             self.save('RESOURCE_RELOAD_VERIFIED' if ready else namespause.WAIT,
                 resource_reload_not_needed=ready,resource_reload_verified=ready)
-            print('모든 읽기/쓰기가 끝났습니다. 이름은 확인했고 프로그램은 쓰지 않았습니다.'+('읽기 전용 마운트가 복구되어 추가 재시작이 필요 없습니다.' if ready else '팝업에 따라 전원을 완전히 끄고 다시 켠 뒤 다시 연결해 남은 프로그램 설치를 계속하세요.'),flush=True)
+            print('모든 읽기와 쓰기가 끝났습니다. 이름은 확인되었고 프로그램은 아직 쓰지 않았습니다. '+('읽기 전용 마운트가 복구되어 추가 재시작이 필요 없습니다.' if ready else '팝업 안내에 따라 전원을 완전히 껐다 켠 뒤 재연결해 나머지 프로그램 설치를 계속하세요.'),flush=True)
             return self.state
         except BaseException as exc:
             self.save('NEEDS_REVIEW',error=str(exc));raise
@@ -654,96 +659,11 @@ class DirectJob(Rollback):
             ready=(runtime.get('usr_mount_readonly') is True and
                 (self.state.get('resource_reload_not_needed') or runtime['boot_id'].strip()!=self.state.get('source_boot_id')))
         if not ready:
-            print('새 콜드 부팅과 읽기 전용 마운트가 아직 확인되지 않았습니다. 다시 쓰지 않았습니다. 팝업에 따라 전원을 완전히 끄고 다시 켠 뒤 다시 연결하세요.',flush=True)
+            print('새 콜드 부팅과 읽기 전용 마운트가 아직 확인되지 않아 중복 쓰기하지 않았습니다. 팝업 안내대로 전원을 완전히 껐다 켠 뒤 다시 연결하세요.',flush=True)
             return self.state
         self.save('RESOURCE_RELOAD_VERIFIED',resource_reload_verified=True,resource_boot_id=runtime['boot_id'].strip())
         return self.state
 
-    def continue_factory(self, failed_workspace, *, power_confirmed, factory_values):
-        """Re-plan an interrupted factory reset from fresh bytes, stage by stage."""
-        from . import factoryrecover
-        require_power(confirmed=power_confirmed)
-        history = factoryrecover.chain(failed_workspace)
-        prior_root, prior = history[-1]
-        if prior['phase'] in factoryrecover.FINISHED:
-            raise ValueError('복원 쓰기는 끝났습니다. 재로드 상태를 확인하세요. 다시 쓰지 않습니다')
-        if self.root.exists() and any(self.root.iterdir()):
-            raise ValueError('Use a new continuation directory; keep earlier evidence')
-        self.root.mkdir(parents=True, exist_ok=True)
-        self.state = dict(schema='a7c2-direct-job/1', mode='factory_reset', slot=None, name=None,
-            factory_path=prior['factory_path'], identity=prior['identity'], job_id=uuid.uuid4().hex[:16],
-            resume_from=str(prior_root), journal=[], backup_created=False,
-            power_confirmation=require_power(confirmed=True))
-        self.save('READING')
-        try:
-            with self.recovery_session(prior['identity']) as camera:
-                current = self.capture(camera)
-                factoryrecover.known_programs(current, history)
-                target, wanted, _ = plan(current, camera.records(current['settings-ram.bin']),
-                    'factory_reset', factory=factory_values)
-                prepared = self.settings(camera, current, wanted)
-                programs = checkpointworker.build_programs(current, target, self.root / 'worker', self.zig,
-                    window_priority=lambda row:(row[0],row[1]))
-                names = checkpointworker.build_names(current, target, self.root / 'worker', self.state['job_id'], self.zig,
-                                                     defer_busy_readonly=True)
-                self.save('PLANNED', program_builds=programs, inverse_name_build=names, forward_name_build=None)
-                content_complete = not programs and names is None
-                if content_complete:
-                    self.readback(camera, target)
-                recovered = factoryrecover.cleanup(camera, history, self.record, self.raw,
-                    allow_completed_name_mount_busy=content_complete) or {}
-                if recovered.get('readonly_deferred_busy'):
-                    self.state['readonly_deferred_busy'] = True
-                    print('전체 리드백으로 프로그램과 이름이 모두 공장 목표와 일치함을 확인했습니다. 설정과 재로드 준비만 계속하며, 읽기 전용 마운트는 새로 부팅한 뒤 확인합니다.', flush=True)
-                factoryrecover.supersede_temporary(camera,self.root/'evidence/superseded-temporary',self.record)
-                runtime = self.native(camera, 'runtime', 0)
-                self.prepare_vertical(camera)
-                if runtime['image_mode'].strip() not in ('0', '2') or not runtime.get('boot_id', '').strip():
-                    raise ValueError('현재 로드 상태를 확인할 수 없습니다. 이어 쓰기는 아직 시작하지 않았습니다')
-                earlier = [r['result']['spans'] for _, state in history for r in state.get('journal', [])
-                    if r.get('event') == 'native_result_verified' and 'spans' in r.get('result', {})]
-                for span in runtime['spans']:
-                    at, size = span['offset'], span['length']
-                    allowed = {s['memory'] for spans in earlier for s in spans if s['offset'] == at and s['length'] == size}
-                    allowed.add(target['appFw.so'][at:at + size].hex())
-                    if span['disk'] != current['appFw.so'][at:at + size].hex() or span['memory'] not in allowed:
-                        raise ValueError('실행 중인 프로그램이 기록된 원래 상태／목표와 다릅니다. 로그를 보존하며 자동으로 재시도하지 않습니다')
-                self.state['source_boot_id'] = runtime['boot_id'].strip()
-                for build in programs:
-                    self.native(camera, 'program', 0, build)
-                self.purge_stale_backups(camera)
-                if names:
-                    self.native(camera, 'names', 4, names)
-                self.save('PREFLIGHT_VERIFIED')
-                print('이어 가기 계획: 남은 프로그램 배치 %d, 남은 이름 파일 %d. 이미 목표와 일치하는 내용은 다시 쓰지 않습니다.' %
-                      (len(programs), names['count'] if names else 0), flush=True)
-                self.save('WRITING')
-                prepared=self.prepare_factory_settings(camera,prepared)
-                for build in programs:
-                    self.native(camera, 'program', 1, build)
-                for program, path in checkpoint.PROGRAM_PATHS.items():
-                    if camera.read(path) != target[program]:
-                        raise ValueError('Complete program readback differs: ' + program)
-                self.record('complete_program_bytes_verified')
-                self.save('RESTORING_NAMES')
-                if names:
-                    name_result = self.native(camera, 'names', 2, names)
-                    if name_result and name_result.get('readonly_deferred_busy'):
-                        self.state['readonly_deferred_busy'] = True
-                        print('이름 내용은 완료되었습니다. 읽기 전용 마운트가 사용 중이라 설정을 마친 뒤 전원을 완전히 끄고 다시 켜서 확인해야 합니다.', flush=True)
-                self.readback(camera, target)
-                self.save('RESTORING_SETTINGS')
-                self.restore_settings(camera, prepared)
-                self.save('PREPARING_RELOAD')
-                if runtime['image_mode'].strip() == '2':
-                    self.native(camera, 'wbi', 0)
-                    self.native(camera, 'wbi', 1)
-            self.save('AWAITING_RELOAD')
-            print('복원 완료, 모든 읽기/쓰기가 끝났습니다. USB와 다른 외부 전원을 분리하고, 액세스 램프가 깜박임을 멈출 때까지 기다린 뒤 정상적으로 전원을 끄고 화면과 램프가 완전히 꺼질 때까지 기다리세요. 배터리를 최소 1분간 분리했다가 다시 넣고 전원을 켠 뒤 점검하고 확인하세요.', flush=True)
-            return self.state
-        except BaseException as exc:
-            self.save('NEEDS_REVIEW', error=str(exc))
-            raise
 
     @contextmanager
     def recovery_session(self, expected):
@@ -760,7 +680,7 @@ class DirectJob(Rollback):
                     mark_unknown()
                 raise
 
-    def verify_direct(self, *, factory_values=None, accepted=False):
+    def verify_direct(self, *, factory_values=None):
         self.state = json.loads(self.state_path.read_text(encoding='utf-8'))
         if self.state['phase'] not in ('AWAITING_RELOAD', 'LOADED', 'COMPLETE'):
             raise ValueError('Inspect the unfinished transaction before another write')
@@ -776,7 +696,8 @@ class DirectJob(Rollback):
                 target, wanted, _ = bundle.plan(current, camera.records(current['settings-ram.bin']), options, selected)
             else:
                 target, wanted, _ = plan(current, camera.records(current['settings-ram.bin']), self.state['mode'],
-                    factory=factory_values, slot=self.state['slot'], look=look, name=self.state['name'])
+                    factory=factory_values, slot=self.state['slot'], look=look, name=self.state['name'],
+                    restore_voice=self.state.get('restore_voice',True))
             for program in checkpoint.PROGRAM_PATHS:
                 difference=program_difference(target[program],current[program])
                 if difference:
@@ -794,27 +715,27 @@ class DirectJob(Rollback):
                         differs = (any(actual[at:at + size] != value[at:at + size] for at, size in color_regions()[key])
                                    if chip == 1 else actual != value)
                         if differs:
-                            raise ContentChanged('Reloaded default setting differs')
+                            raise ContentChanged('Reloaded default setting differs: chip%d/%#x'%(chip,key))
             from . import verticalpersist
             if verticalpersist.SETTING in wanted[0]:
                 verticalpersist.Stage(camera, self, wanted[0][verticalpersist.SETTING] == b'\0').verify_loaded()
             runtime = self.native(camera, 'runtime', 0)
             if self.state['mode'] == 'factory_reset':
                 if runtime.get('usr_mount_readonly') is not True:
-                    raise ValueError('공장 복원 후 /usr 읽기 전용 마운트가 아직 확인되지 않았습니다. 복원 완료로 표시하지 않습니다. 로그를 보존하세요')
+                    raise ValueError('순정 복구 후 /usr 읽기 전용 마운트가 아직 확인되지 않아 복구 완료로 표시하지 않습니다. 로그를 보존하세요')
                 self.state['readonly_after_reload_verified'] = True
             if self.state['phase'] == 'AWAITING_RELOAD':
                 before_boot = self.state.get('source_boot_id')
                 current_boot = runtime.get('boot_id', '').strip()
                 if not before_boot or not current_boot or before_boot == current_boot:
-                    raise ValueError('새 콜드 부팅이 아직 확인되지 않았습니다. 전원을 완전히 끄고 다시 켠 뒤 확인하세요. 다시 쓰지 마세요.')
+                    raise ValueError('새 콜드 부팅이 아직 확인되지 않았습니다. 전원을 완전히 껐다 켠 뒤 다시 확인하며 중복 쓰기하지 마세요.')
             for span in runtime['spans']:
                 expected = target['appFw.so'][span['offset']:span['offset'] + span['length']].hex()
                 if span['memory'] != expected or span['disk'] != expected:
                     raise ValueError('Old application remains loaded; complete the cold restart')
             if self.state.get('names_cleanup_pending'):
                 if runtime.get('usr_mount_readonly') is not True:
-                    raise ValueError('이름 쓰기는 끝났지만 새로 부팅한 뒤의 읽기 전용 마운트가 아직 확인되지 않았습니다. 이전 리소스는 정리하지 않습니다')
+                    raise ValueError('이름 쓰기는 완료되었지만 새 부팅 후 읽기 전용 마운트가 아직 확인되지 않아 이전 리소스를 정리하지 않았습니다')
                 old = self.state['forward_name_build']
                 actual = {n: current['resources/' + n] for n in nameworker.filenames()}
                 build = nameworker.prepare_cleanup(old, self.root / 'names/names.private.h', actual,
@@ -822,8 +743,10 @@ class DirectJob(Rollback):
                 self.forward_names(camera, build, 3)
                 self.state['names_cleanup_pending'] = False
                 self.record('name_backups_removed_after_new_boot')
-        self.save('COMPLETE' if accepted else 'LOADED', physical_checks_accepted=accepted)
-        if accepted and self.state['mode'] in ('look_import', 'slot_default', 'factory_reset', 'install_all'):
+            if self.state['mode']=='factory_reset':
+                self.cleanup_sound_resources(camera)
+        self.save('LOADED')
+        if self.state['mode'] in ('look_import', 'slot_default', 'factory_reset', 'install_all'):
             from .rawidentity import after_verified
             slots = list(range(1, 7)) if self.state['mode'] == 'factory_reset' else [self.state['slot']]
             documents = [dict(name='ST', raw_profile=None) for _ in slots]

@@ -12,6 +12,7 @@ def verify(args,job):
     from looktool.devicesession import invoke
     root=Path(args['workspace'])/('inspect-'+uuid.uuid4().hex[:8]);root.mkdir(parents=True)
     state=dict(schema='a7c2-current-sound-check/1',history=[],pending=None,journal=[])
+    files_removed=False
     def record(event,**fields):
         state['journal'].append(dict(event=event,**fields))
         write_json(root/'inspection.private.json',state)
@@ -28,15 +29,28 @@ def verify(args,job):
             candidate.require_registry(loaded)
             size=0
             if custom:
-                current=boot_trial.current_sound(camera.read(boot_trial.PATHS[1],True))
-                if current is None:raise ValueError('현재 커스텀 사운드 구성이 없습니다. 다시 저장하거나 순정 효과음으로 복원하세요.')
-                path,size=current
-                if len(camera.read(path))!=size:raise ValueError('현재 사운드 파일 길이가 구성과 다릅니다.')
-                descriptor=loaded['entries'][2]
-                if (descriptor['kind']!=3 or descriptor['length']!=size or
-                        descriptor['filename_prefix']!='/usr' or not descriptor['native_handle']&0x8000):
-                    raise ValueError('현재 사운드가 아직 디스크 구성대로 로드되지 않았습니다. 쓰기 후 안내에 따라 전원을 완전히 끄고 다시 켜세요.')
+                import targeted_sound
+                rows=targeted_sound.decode(camera.read(boot_trial.PATHS[1],True))
+                if not rows:raise ValueError('현재 커스텀 사운드 설정이 없습니다. 다시 저장하거나 순정 효과음을 복원하세요.')
+                for kind,value in rows.items():
+                    raw=camera.read(targeted_sound.ROOT+value['name'])
+                    size=max(size,value['size'])
+                    descriptor=loaded['entries'][kind-1]
+                    if (len(raw)<value['size']+value['offset'] or descriptor['kind']!=kind or
+                            descriptor['length']!=value['size'] or
+                            descriptor.get('offset')!=value['offset'] or
+                            descriptor.get('filename')!=targeted_sound.ROOT+value['name'] or
+                            descriptor['filename_prefix']!='/usr' or not descriptor['native_handle']&0x8000):
+                        raise ValueError('현재 소리가 디스크 설정대로 아직 로드되지 않았습니다. 쓰기 후 안내에 따라 전원을 완전히 껐다 켜세요.')
+                    if kind==2 and any(raw[value['offset']:value['offset']+value['size']]):
+                        raise ValueError('기계식 셔터 종료 구간이 무음 데이터가 아닙니다. 진단 패키지를 보존하세요.')
+            elif candidate.sound_state(cp) in ('muted','mechanical_only'):
+                # Finish a current-state sound reset after the original AP loader
+                # has reloaded. No old sound job or audition evidence is required.
+                from looktool.direct import DirectJob
+                owner=DirectJob(root);owner.state=state;owner.state_path=root/'inspection.private.json'
+                owner.cleanup_sound_resources(camera);files_removed=True
     return dict(phase='owner_confirmed_working' if args.get('accepted') else 'loaded_owner_confirmation_pending',
         workspace=str(root),camera_io=True,camera_firmware_written=False,camera_settings_written=False,
         sound_support_enabled_on_disk=enabled,custom_sound_on_disk=custom,audio_bytes=size,
-        loaded_code_and_current_descriptor_verified=True)
+        loaded_code_and_current_descriptor_verified=True,private_sound_files_removed=files_removed)

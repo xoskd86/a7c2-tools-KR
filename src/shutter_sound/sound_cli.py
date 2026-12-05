@@ -1,4 +1,4 @@
-"""Integrated sound workflow; status/help/conversion/confirmation stay offline.
+"""Integrated sound workflow; status/help/conversion stay offline.
 
 on/off changes the narrow CP electronic-capture branch, not Audio Signals or AF
 beeps. install/restore-sound controls the separate persistent kind3 sound hook.
@@ -82,9 +82,9 @@ def require_idle(state, root=None):
         retire_readonly_failure(root, state)
     if state.get('pending'):
         pending=state['pending']
-        raise ValueError('이전 사운드 작업(%s)이 중간에 멈춰 결과가 아직 확인되지 않았으므로, 새 작업을 시작하지 않았고 카메라에도 연결하지 않았습니다. '
-                         '창 아래쪽의 "진단 패키지 내보내기"를 눌러 작성자에게 보내 확인을 받으세요. 사운드 작업 폴더는 삭제하지 마세요.'
-                         ' (Previous operation is unresolved: %s)'%(pending.get('command','?'),pending.get('job','')))
+        raise ValueError('이전 사운드 작업(%s)이 도중에 중단되어 결과가 아직 확인되지 않았으므로 새 작업을 시작하거나 카메라에 연결하지 않았습니다. '
+                         '창 하단의 "진단 패키지 내보내기"를 눌러 결과를 확인해 주세요. 사운드 작업 폴더는 삭제하지 마세요. '
+                         '(Previous operation is unresolved: %s)'%(pending.get('command','?'),pending.get('job','')))
 
 
 def retire_readonly_failure(root, state):
@@ -112,15 +112,27 @@ def retire_readonly_failure(root, state):
     state['native_job'] = None
     state['pending'] = None
     save(root, state)
-    print('이전 사운드 작업이 쓰기 전에 멈췄음을 확인했으며, 검사 결과와 임시 정리가 모두 온전합니다. 점유를 해제했고 원래 로그는 보존했습니다.', flush=True)
+    print('이전 사운드 작업이 쓰기 전에 멈췄고 검사 결과와 임시 정리가 모두 완전함을 확인했습니다. 점유를 해제했으며 원본 로그는 보존됩니다.', flush=True)
     return True
 
 
 def retire_prewrite_install(root,state):
     pending=state['pending'];path=pending.get('job')
-    if not path or path!=state.get('boot_job'):return False
+    if not path:return False
     try:previous=load_job(path)
     except (OSError,ValueError):return False
+    if previous.get('schema')=='a7c2-targeted-sound-job/1':
+        if (previous.get('failed_during')!='preparing' or
+                previous.get('audio_resources_written') is not False or
+                not trial.completed_readonly_failure(dict(previous,schema='a7c2-shutter-job/1'))):
+            return False
+        state.setdefault('history',[]).append(dict(command='install',job=path,
+            phase='failed_before_publication',retired_readonly_failure=True))
+        state['pending']=None
+        save(root,state)
+        print('지난 커스텀 효과음 저장이 쓰기 전에 멈췄고 검사와 임시 정리가 완전함을 확인했습니다. 원본 기록을 보존하고 현재 카메라를 다시 읽습니다.',flush=True)
+        return True
+    if path!=state.get('boot_job'):return False
     if (previous.get('schema')!='a7c2-native-boot-sound-job/1' or
             previous.get('phase')!='needs_review' or
             previous.get('camera_firmware_written') is not False or
@@ -129,7 +141,7 @@ def retire_prewrite_install(root,state):
         phase='failed_before_native_execution'))
     state['pending']=None;state['boot_job']=None
     save(root,state)
-    print('지난 저장은 컴퓨터 쪽 준비 단계에서 멈춰 카메라 쓰기를 실행하지 않았습니다. 점유를 해제했고 원래 로그는 보존했습니다.',flush=True)
+    print('지난 저장이 PC 측 준비 단계에서 멈춰 카메라에 쓰지 않았습니다. 점유를 해제했으며 원본 로그는 보존됩니다.',flush=True)
     return True
 
 
@@ -142,11 +154,11 @@ def retire_preallocation_audition(root,state):
     try:
         job=load_job(path)
         if buffer_trial.stopped_before_native(job,path):
-            reason,message='stopped_before_native_worker',('지난 미리 듣기는 카메라 네이티브 프로그램을 호출하기 전에 멈춰 어떤 사운드도 등록하지 않았습니다. '
-                '점유를 해제했고 원래 기록은 보존했습니다.')
+            reason,message='stopped_before_native_worker',('지난 미리 듣기가 카메라 네이티브 프로그램 호출 전에 중단되어 어떤 소리도 등록되지 않았습니다. '
+                '점유를 해제했으며 원본 기록은 보존됩니다.')
         elif job.get('phase')=='needs_review' and buffer_trial.preallocation_marker_rejection(
                 job,(Path(path)/'report.private.bin').read_bytes()):
-            reason,message='existing_completed_marker','지난 미리 듣기는 이전 표식 때문에 할당 전에 멈춰 새 사운드를 등록하지 않았습니다. 이번에는 현재 상태를 기준으로 새 미리 듣기를 만듭니다.'
+            reason,message='existing_completed_marker','지난 미리 듣기가 할당 전 기존 마커 때문에 중단되어 새 소리를 등록하지 않았습니다. 현재 상태를 기준으로 새 미리 듣기를 시작합니다.'
         else:
             return False
     except (OSError,ValueError,KeyError,struct.error):
@@ -207,12 +219,12 @@ def on(root, state, battery, zig=None, *, power_confirmed=False,defer_reload=Fal
         options = {'expected': state['native_identity']} if state.get('native_identity') else {}
         prepared=trial.preflight(job, Path(state['backup_root']) / job.name, zig, **options)
         if prepared and prepared.get('adopted_existing_enabled'):
-            print('전자 셔터음이 이미 활성화되어 있습니다. 확인 후 사운드 도구에 연결했으며, 다시 플래시하지 않았습니다.',flush=True)
+            print('전자 셔터음이 이미 활성화되어 있습니다. 확인 후 사운드 도구에 연결했으며 중복 쓰기하지 않았습니다.',flush=True)
             return prepared
         return trial.change(job, zig=zig)
     result = operate(root, state, 'on', job, run)
-    print('사운드 지원을 준비했습니다. 현재 구간 저장을 계속하며, 모든 쓰기가 끝나면 한 번에 전원 차단을 안내합니다.' if defer_reload else
-          '이번에는 이미 활성화된 사운드 스위치에만 연결합니다. 전원을 켠 채로 계속하세요.' if result.get('adopted_existing_enabled') else RELOAD)
+    print('사운드 지원 준비가 끝났으며 현재 구간 저장을 계속합니다. 모든 쓰기가 끝나면 전원 차단을 안내합니다.' if defer_reload else
+          '이번에는 이미 활성화된 사운드 스위치에만 연결했으므로 전원을 켠 상태로 계속하세요.' if result.get('adopted_existing_enabled') else RELOAD)
     return result
 
 
@@ -293,7 +305,7 @@ def volume_audio(root, *, decibels=0, reset=False):
     import media
     root=Path(root).resolve();conversion=selected_conversion(root,None)
     if not conversion:
-        raise ValueError('먼저 선택 구간을 변환한 뒤 음량을 조절하세요.')
+        raise ValueError('먼저 선택한 구간을 변환한 뒤 볼륨을 조절하세요.')
     folder=new_path(root,'volume')
     report=media.adjust_volume(conversion,folder,decibels=decibels,reset=reset)
     return select_conversion(root,folder,report,'volume_adjusted_offline')
@@ -305,9 +317,8 @@ def audition(root, state, zig=None):
     require_idle(state, root)
     conversion=selected_conversion(root,state)
     if not conversion:
-        raise ValueError('먼저 「선택 구간 변환」을 누르고, 변환에 성공한 뒤 미리 들어 보세요.')
+        raise ValueError('먼저 "선택한 구간 가져오기 및 변환"을 눌러 변환에 성공한 뒤 미리 듣기를 진행하세요.')
     # The current request reconciles the actual marker once, before adoption.
-    previous=None
     payload = (Path(conversion) / 'custom-native.private.bin').read_bytes()
     previous_native=load_job(state['native_job']) if state.get('native_job') else None
     if not previous_native or not previous_native.get('electronic_only_gate'):
@@ -320,42 +331,18 @@ def audition(root, state, zig=None):
             Path(state['backup_root']) / adoption.name, zig,
             expected=expected, adopt_only=True))
     original, _ = native_job(state)
-    replace_jobs=()  # The new request replaces the marker; no old audition proof is required.
     job = new_path(root, 'audition')
     state['audio_job'] = str(job)
     result = operate(root, state, 'audition', job, lambda: buffer_trial.run(job, original,
-        zig, payload=payload, register=True, wire_format=0, recovered_job=previous,replace_jobs=replace_jobs))
+        zig, payload=payload, register=True, wire_format=0,replace_jobs=()))
     print('USB I/O ended. Unplug USB WITHOUT switching off, removing the battery or changing Audio Signals. '
           'Take one electronic exposure; check volume/distortion/pitch/speed and normal shooting/playback. '
-          'Then record confirm --result correct (or the actual failure). No ROM was written.')
+          'The temporary preview disappears after removing the battery and restarting. No ROM was written.')
     return result
 
 
-def confirm_audio(root, state, result):
-    import buffer_trial
-    supersede_pending(root,state,'confirm-audio')
-    previous=optional_job(state.get('audio_job'))
-    if previous and previous.get('phase')=='temporary_pcm_registered_cold_reload_required_after_test':
-        value=buffer_trial.confirm(Path(state['audio_job']),result)
-    else:
-        state.setdefault('history',[]).append(dict(command='confirm-audio',result=result,owner_statement_only=True))
-        save(root,state)
-        value=dict(phase='owner_audio_statement_recorded',camera_io=False,owner_audio_correct=result=='correct')
-    print('미리 듣기 결과를 기록했습니다. 전원을 차단해 복원할 필요 없이 현재 변환 구간을 바로 저장할 수 있습니다.')
-    return value
 
 
-def confirm_recovery(root, state):
-    import buffer_trial
-    supersede_pending(root,state,'confirm-recovery')
-    previous=optional_job(state.get('audio_job'))
-    if previous and previous.get('phase') in ('temporary_pcm_registered_cold_reload_required_after_test',
-            'owner_confirmed_audio_cold_reload_required','owner_audio_failed_cold_reload_required',
-            'owner_requested_gain_adjustment_cold_reload_required'):
-        return buffer_trial.confirm_recovery(Path(state['audio_job']))
-    state.setdefault('history',[]).append(dict(command='confirm-recovery',owner_statement_only=True))
-    save(root,state)
-    return dict(phase='owner_confirmed_cold_recovered',camera_io=False,owner_statement_only=True)
 
 
 @replace_request('install')
@@ -363,15 +350,14 @@ def install(root, state, battery, zig=None, *, power_confirmed=False):
     import boot_trial
     require_idle(state,root)
     conversion=selected_conversion(root,state)
-    audio=Path(state['audio_job']) if state.get('audio_job') else None
-    if audio and not (audio/'payload.private.bin').is_file():audio=None
     if conversion:
         payload=(Path(conversion)/'custom-native.private.bin').read_bytes()
-        if audio and (not (audio/'payload.private.bin').is_file() or (audio/'payload.private.bin').read_bytes()!=payload):audio=None
-    elif audio:
-        payload=(audio/'payload.private.bin').read_bytes()
     else:
-        return installation_step('sound_conversion_required','import')
+        # Older CLI workspaces may have only an audition payload.
+        audio=Path(state['audio_job'])/'payload.private.bin' if state.get('audio_job') else None
+        if audio is None or not audio.is_file():
+            return installation_step('sound_conversion_required','import')
+        payload=audio.read_bytes()
     # Conversion deliberately has no camera/workspace dependency. Saving its
     # output must prepare/adopt native support itself, including after a reset.
     boot_trial.require_dependencies()
@@ -379,12 +365,9 @@ def install(root, state, battery, zig=None, *, power_confirmed=False):
     if previous_native and previous_native.get('identity'):
         state['native_identity']=previous_native['identity']
     if not previous_native or previous_native.get('phase')=='restored':
-        print('전자 셔터음 지원을 자동으로 준비합니다. 이미 스위치가 있으면 바로 연결하며, 먼저 수동으로 켜거나 이전 작업과 연결할 필요가 없습니다.',flush=True)
+        print('전자 셔터음 지원을 자동으로 준비합니다. 기존 스위치가 있으면 바로 연결하며 수동으로 미리 켜거나 이전 작업을 연결할 필요가 없습니다.',flush=True)
         on(root,state,battery,zig,power_confirmed=power_confirmed,defer_reload=True)
     original, _ = native_job(state)
-    # Current selected bytes are sufficient. Do not use an old audition record
-    # as installation provenance or as a prerequisite for replacement.
-    audio=None
     # Each Save derives the current hook/files from the camera. A previous
     # completed installation is not a restore/old-job prerequisite.
     from looktool.power import require_power
@@ -394,7 +377,7 @@ def install(root, state, battery, zig=None, *, power_confirmed=False):
     state['boot_job'] = str(job)
     options = {'power_confirmed': True} if power_confirmed else {}
     result = operate(root, state, 'install', job, lambda: boot_trial.install(job,
-        Path(state['backup_root']) / job.name, original, audio, payload, battery, zig, **options))
+        Path(state['backup_root']) / job.name, original, None, payload, battery, zig, **options))
     print(RELOAD)
     return result
 
@@ -412,7 +395,7 @@ def compile_install(ap,cp,payload,output,zig=None):
                 program_windows=len(parts['windows']))
 
 
-RESTORABLE = ('installed_cold_test_pending', 'loaded_owner_confirmation_pending', 'owner_confirmed_working')
+RESTORABLE = ('installed_cold_test_pending', 'loaded', 'loaded_owner_confirmation_pending', 'owner_confirmed_working')
 
 
 def restorable_install(root, state):
@@ -439,28 +422,28 @@ def restore_sound(root, state, zig=None):
     require_idle(state,root)
     job = restorable_install(root, state)
     if job is None:
-        raise ValueError('이 사운드 작업 폴더에는 사용할 수 있는 영구 사운드 설치 기록이 없어 이번에는 카메라에 연결하지 않았습니다.'
-                         '카메라의 순정 셔터 효과음으로 되돌리려면 "공장 기능 복원"을 누르세요. 카메라의 현재 바이트를 기준으로 모든 사운드 프로그램을 되돌리며, 이전 기록에 의존하지 않습니다.')
+        raise ValueError('이 사운드 작업 폴더에 사용 가능한 영구 사운드 설치 기록이 없어 이번에는 카메라에 연결하지 않았습니다. '
+                         '카메라의 순정 셔터음을 복원하려면 "원클릭 복구"를 사용하세요. 이전 기록에 의존하지 않고 카메라를 복구할 수 있습니다.')
     if str(job) != state.get('boot_job'):
         # The latest record stopped part-way; it is archived, never repeated.
         if state.get('boot_job'):
             state.setdefault('history', []).append(dict(command='previous_installation', job=state['boot_job'],
                 phase='superseded_by_restorable_installation'))
         state['boot_job'] = str(job)
-        print('최근 사운드 설치 기록으로는 바로 복원할 수 없습니다. 같은 카메라 본체에서 가장 최근에 완료된 설치 기록을 대신 사용해, 카메라의 현재 바이트로부터 복원을 계획합니다.', flush=True)
+        print('최근 사운드 설치 기록으로 바로 복원할 수 없어 같은 본체의 가장 최근 완료 기록을 사용해 현재 카메라 바이트 기준으로 복원을 계획합니다.', flush=True)
     result = operate(root, state, 'restore-sound', job, lambda: boot_trial.restore(job, zig))
     print(RELOAD)
     return result
 
 
 @replace_request('verify',refresh=False)
-def verify(root, state, heard_correct=False):
+def verify(root, state):
     import boot_trial
     require_idle(state)
     if not state.get('boot_job'):
         raise ValueError('No persistent installation to verify')
     job = Path(state['boot_job'])
-    return operate(root, state, 'verify', job, lambda: boot_trial.verify_loaded(job, heard_correct))
+    return operate(root, state, 'verify', job, lambda: boot_trial.verify_loaded(job))
 
 
 def status(state,root=None):
@@ -530,9 +513,7 @@ def parser():
         ('import', 'Offline: extract selected WAV/MP3/MP4 audio and encode a private candidate'),
         ('volume', 'Offline: adjust converted audio volume without camera access'),
         ('audition', 'Temporarily register converted audio in RAM, no ROM write'),
-        ('confirm', 'Offline: record the actual listening result'),
-        ('confirm-recovery', 'Offline statement: cold power-off done, native sound/shooting/playback normal'),
-        ('install', 'Persist the exact owner-accepted sound; files before boot hook'),
+        ('install', 'Persist the selected sound; files before boot hook'),
         ('verify', 'Read loaded code/files/descriptor after cold boot'),
         ('restore-sound', 'Restore native sound; disable/read back boot hook before removing files'),
         ('check-connection', 'Read current sound programs and body identity; no workers or writes'),
@@ -560,15 +541,10 @@ def parser():
             s.add_argument('--duration', type=float)
             s.add_argument('--peak', type=float, default=0.4)
             s.add_argument('--ffmpeg', type=Path)
-        if name == 'confirm':
-            s.add_argument('--result', required=True,
-                           choices=('correct', 'quiet', 'noise', 'wrong-speed', 'native', 'silent'))
         if name == 'volume':
             gain = s.add_mutually_exclusive_group(required=True)
             gain.add_argument('--decibels', type=float)
             gain.add_argument('--reset', action='store_true')
-        if name == 'verify':
-            s.add_argument('--heard-correct', action='store_true')
         if name=='compile-install':
             for flag in ('ap','cp','native-bin'):s.add_argument('--'+flag,type=Path,required=True)
     return p
@@ -586,11 +562,9 @@ def workspace_command(args):
         if command=='off':return off(root,state,args.zig)
         if command=='attach':return attach(root,state,args.native_job,args.audio_job)
         if command=='audition':return audition(root,state,args.zig)
-        if command=='confirm':return confirm_audio(root,state,args.result)
-        if command=='confirm-recovery':return confirm_recovery(root,state)
         if command=='install':return install(root,state,args.battery_percent,args.zig,power_confirmed=args.power_confirmed)
         if command=='restore-sound':return restore_sound(root,state,args.zig)
-        if command=='verify':return verify(root,state,args.heard_correct)
+        if command=='verify':return verify(root,state)
         if command=='check-connection':return check_connection(state)
         if command=='prepare-audition':return prepare_audition(root,state)
         return status(state,root)
@@ -617,7 +591,7 @@ def main(argv=None, *, report=None, failure=None):
         # The desktop needs the actual result phase, especially for cold reload
         # versus adoption/temporary audition. Do not infer it from command success.
         public = {key: result[key] for key in ('phase', 'camera_io', 'camera_firmware_written',
-            'complete_readback_and_settings_verified', 'owner_audio_correct', 'bytes', 'preview', 'volume_gain_db','volume_limited',
+            'complete_readback_and_settings_verified', 'bytes', 'preview', 'volume_gain_db','volume_limited',
             'adopted_existing_enabled', 'sound_support_enabled_on_disk','audio_registration_started',
             'audio_resources_written','resource_update','adopted_same_sound',
             'completed_prior_marker_replaced','previous_marker_absent','previous_cp_handle_released') if key in result}
@@ -628,8 +602,8 @@ def main(argv=None, *, report=None, failure=None):
         print(json.dumps(public if args.command not in ('status', 'doctor') else result, indent=2))
         return 0
     except (ValueError, OSError, ImportError, RuntimeError, KeyError) as exc:
-        detail=('\n컴퓨터 쪽 오디오 처리에 실패해 이번에는 카메라 읽기/쓰기를 하지 않았습니다. 입력을 수정한 뒤 다시 시도하세요.' if args.command=='volume' else
-                '\n컴퓨터 쪽 변환에 실패해 이번에는 카메라 읽기/쓰기를 하지 않았습니다. 입력을 수정한 뒤 다시 변환하세요.' if args.command=='import' else
+        detail=('\nPC 오디오 처리에 실패했습니다(카메라 읽기·쓰기 없음). 입력을 확인한 뒤 다시 시도하세요.' if args.command=='volume' else
+                '\nPC 변환에 실패했습니다(카메라 읽기·쓰기 없음). 입력을 확인한 뒤 다시 변환하세요.' if args.command=='import' else
                 '\nKeep the workspace and backup; do not repeat unknown writes.')
         print('Stopped: ' + str(exc) + detail, file=sys.stderr)
         if failure is not None:

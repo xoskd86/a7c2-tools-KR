@@ -82,6 +82,15 @@ def convert(source, output, *, start=0, duration=None, peak=0.4, ffmpeg=None):
         raise
 
 
+def _encode_selected(root, peak, *, clip=False):
+    payload, preview, report = native_codec.candidate(root / 'selected.private.wav', target_rate=24000, peak=peak,clip=clip)
+    if not 0 < len(payload) <= 51200:
+        raise ValueError('Encoded clip exceeds the native buffer capacity')
+    (root / 'custom-native.private.bin').write_bytes(payload)
+    native_codec.write_wav(root / 'preview.private.wav', preview, 24000)
+    return report
+
+
 def _convert(source, root, *, start, duration, peak, ffmpeg):
     wav = root / 'selected.private.wav'
     rate, frames = extract(source, wav, start=start, duration=duration, ffmpeg=ffmpeg)
@@ -89,19 +98,15 @@ def _convert(source, root, *, start, duration, peak, ffmpeg):
     samples, _ = native_codec.read_wav(wav)
     if max(map(abs, samples)) <= SILENT:
         # Many files open with silence; normalizing it would only amplify noise.
-        raise ValueError('선택한 구간(시작 %.3f초, 길이 %.3f초)에는 소리가 거의 없습니다. 많은 오디오는 시작 부분이 무음이므로, '
-                         '시작점을 소리가 나오는 위치로 옮기거나 구간을 늘린 뒤 다시 변환하세요.' % (start, frames / rate))
+        raise ValueError('선택한 구간(시작점 %.3f초, 길이 %.3f초)에 소리가 거의 없습니다. 많은 오디오 파일은 앞부분이 무음이므로 '
+                         '시작점을 소리가 나오는 위치로 옮기거나 구간 길이를 늘린 뒤 다시 변환하세요.' % (start, frames / rate))
     fade = min(round(rate * 0.002), len(samples) // 2)
     for i in range(fade):
         scale = i / fade
         samples[i] = round(samples[i] * scale)
         samples[-1 - i] = round(samples[-1 - i] * scale)
     native_codec.write_wav(wav, samples, rate)
-    payload, preview, report = native_codec.candidate(wav, target_rate=24000, peak=peak)
-    if not 0 < len(payload) <= 51200:
-        raise ValueError('Encoded clip exceeds the native buffer capacity')
-    (root / 'custom-native.private.bin').write_bytes(payload)
-    native_codec.write_wav(root / 'preview.private.wav', preview, 24000)
+    report = _encode_selected(root, peak)
     report.update(source=str(Path(source).resolve()), start_seconds=start,
                   duration_seconds=frames / rate, requested_peak=peak,
                   fade_seconds=fade / rate, camera_io=False)
@@ -117,21 +122,16 @@ def adjust_volume(conversion, output, *, decibels=0, reset=False):
     gain_db = 0 if reset else previous.get('volume_gain_db', 0) + decibels
     if not math.isfinite(gain_db):
         raise ValueError('Use a finite volume adjustment')
-    limited = gain_db > 20 * math.log10(.95 / base_peak)
-    gain_db = max(-30, min(gain_db, 20 * math.log10(.95 / base_peak)))
+    gain_db = max(-30,gain_db)
     peak = base_peak * 10 ** (gain_db / 20)
     root.mkdir(parents=True, exist_ok=False)
     try:
         wav = root / 'selected.private.wav'
         shutil.copyfile(source / wav.name, wav)
-        payload, preview, report = native_codec.candidate(wav, target_rate=24000, peak=peak)
-        if not 0 < len(payload) <= 51200:
-            raise ValueError('Encoded clip exceeds the native buffer capacity')
-        (root / 'custom-native.private.bin').write_bytes(payload)
-        native_codec.write_wav(root / 'preview.private.wav', preview, 24000)
+        report = _encode_selected(root, peak,clip=True)
         report.update({key: previous[key] for key in ('source', 'start_seconds', 'duration_seconds', 'fade_seconds')})
         report.update(requested_peak=peak, volume_base_peak=base_peak,
-                      volume_gain_db=gain_db, volume_limited=limited, camera_io=False)
+                      volume_gain_db=gain_db, volume_limited=False, camera_io=False)
         (root / 'conversion.private.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
         return report
     except BaseException:

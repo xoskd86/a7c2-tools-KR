@@ -1,5 +1,4 @@
 """Explicit manual-test entry for data-only portrait frame references."""
-from pathlib import Path
 import sys
 import uuid
 
@@ -38,7 +37,7 @@ class PortraitJob(DirectJob):
                 self.state['identity']=camera.identity
                 # Start a new, current-byte plan. Archive former inert workers;
                 # never replay their request or infer their write outcome.
-                from .factoryrecover import supersede_temporary
+                from .requestcleanup import supersede_temporary
                 supersede_temporary(camera,self.root/'evidence/prior-temporary',self.record)
                 before={'appFw.so':ap,
                         'settings-ram.bin':camera.snapshot(True),'settings-saved.bin':camera.snapshot(False)}
@@ -81,15 +80,15 @@ class PortraitJob(DirectJob):
                     self.state['portrait_result']=frames.restore()
                     changed=bool(self.state['portrait_result'].get('cleanup',{}).get('cleanup_deferred'))
             self.save('AWAITING_RELOAD' if changed else 'LOADED')
-            message=('모든 읽기/쓰기가 끝났습니다. 팝업에 따라 전원을 완전히 끄고 다시 켠 뒤, 가로／좌우 세로로 들었을 때의 Fn 그리드, 크리에이티브 룩 선택 화면과 파라미터 조정 화면을 확인하세요.'
-                     if changed else '현재 내용이 이미 선택한 상태와 일치하여 다시 쓰지 않았습니다.')
-            print('세로 표시 스위치와 프레임 선 단계를 기록했습니다. 선택한 나머지 기능 설치를 계속합니다.' if combined else message,flush=True)
+            message=('모든 읽기와 쓰기가 끝났습니다. 팝업 안내에 따라 전원을 완전히 껐다 켠 뒤 가로／양쪽 세로 방향의 Fn 그리드, 크리에이티브 룩 선택 화면 및 파라미터 조정 화면을 확인하세요.'
+                     if changed else '현재 내용이 선택한 상태와 일치하므로 중복 쓰기하지 않았습니다.')
+            print('세로 표시 스위치와 프레임 선 단계를 기록했으며 나머지 선택 기능 설치를 계속합니다.' if combined else message,flush=True)
             return dict(workspace=str(self.root),phase=self.state['phase'],mode=self.state['mode'],
                         reload_required=changed,
                         frame_assets=12,shared_gauge_assets_changed=7,message=message)
         except BaseException as error:
             self.save('NEEDS_REVIEW',error=str(error))
-            print('로그를 보존하세요. 다음에 같은 작업을 누르면 현재 리소스와 카메라 내 되돌리기 기록을 다시 읽으며, 이전 작업을 재실행하지 않습니다.',flush=True)
+            print('로그를 보존하세요. 다음에 같은 작업을 누르면 이전 작업을 재실행하지 않고 현재 리소스와 카메라 내 실행 취소 기록을 다시 읽습니다.',flush=True)
             raise
 
 

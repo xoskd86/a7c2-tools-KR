@@ -18,6 +18,15 @@ class SenserProtocolError(RuntimeError):
     """The reply cannot be associated with the current request."""
 
 
+class JiritsuError(RuntimeError):
+    """A complete file-command reply reported a camera-side failure."""
+    def __init__(self,status,command,mode=None):
+        self.jiritsu_status=status
+        self.command=command
+        self.request_mode=mode
+        super().__init__(f'Jiritsu 상태 {status:#x}')
+
+
 class SonySenserDevice(PmcaSenserDevice):
     """Use length-delimited reads, finishing direct CP unit reads explicitly.
 
@@ -135,11 +144,7 @@ class SonyBusyFailure(DiagnosticUsbFailure): pass
 # Optional desktop-only driver preparation between the two enumerations.
 # CLI sessions leave it unset; it never retries authentication or firmware I/O.
 SERVICE_DRIVER_SETUP = None
-# Optional host enumeration of present Sony PIDs, set beside SERVICE_DRIVER_SETUP
-# by the Windows desktop driver setup. Windows libusb does not list a device
-# that has no driver yet, so a first-time 0336 is invisible to libusb alone.
-# Enumeration only; it never opens the device.
-HOST_SONY_PIDS = None
+SERVICE_DRIVER_PRESENT = None
 READY_WAIT=30
 SONY_BUSY_WAIT=10
 POLL_INTERVAL=1
@@ -147,9 +152,9 @@ POLL_INTERVAL=1
 class _InitialProgress:
     def event(self,kind,**values):
         if kind=='readiness' and values['attempt']==1 and values['sense']!=[0,0,0]:
-            print('카메라가 USB 초기화를 마칠 때까지 기다리는 중입니다.',flush=True)
+            print('카메라 USB 초기화를 기다리는 중입니다.',flush=True)
         elif kind=='sony_query_status' and values['attempt']==1 and values['sense']==[9,129,129]:
-            print('카메라가 본체 정보를 준비하는 중입니다. 잠시 후 다시 읽습니다.',flush=True)
+            print('카메라가 본체 정보를 준비 중입니다. 잠시 후 다시 읽습니다.',flush=True)
 
 class _InitialBackend(Bounded):
     def __init__(self,device,report):
@@ -247,13 +252,13 @@ def identity():
     dev=get_device(0x0e8a)
     try:
         info=_query_initial_ready(dev)
-        if info.modelName!=core.MODEL:raise RuntimeError('지원 대상: '+core.MODEL)
+        if info.modelName!=core.MODEL:raise RuntimeError(core.MODEL+'만 지원합니다')
         return {'model':info.modelName,'serial_sha256':core.sha(info.serial.encode())}
     finally:usb.util.dispose_resources(dev)
 
 def service_identity(snapshot,model):
     """Keep the original normal-query binding without that application query."""
-    if model!=core.MODEL:raise RuntimeError('지원 대상: '+core.MODEL)
+    if model!=core.MODEL:raise RuntimeError(core.MODEL+'만 지원합니다')
     serial=core.backup_records(snapshot)[0].get(0x00e70003)
     if serial is None or len(serial.data)!=4:
         raise RuntimeError('서비스 백업에 4바이트 시리얼 번호 속성 00e70003이 없습니다')
@@ -266,7 +271,7 @@ def service_identity(snapshot,model):
 # never as 0336 (field logs 28 and 30, 12-15 s after the previous exit).
 SERVICE_COOLDOWN=30
 SERVICE_ATTEMPTS=3
-SERVICE_WAIT=20
+SERVICE_WAIT=120
 _service_exit=None  # monotonic time the last service session ended in this process
 
 
@@ -274,45 +279,56 @@ def _cool_down():
     if _service_exit is None:return
     left=SERVICE_COOLDOWN-(time.monotonic()-_service_exit)
     if left>0:
-        print('카메라가 이전 서비스 모드에서 복구되기를 기다리는 중(%d초).'%round(left),flush=True)
+        print('카메라가 이전 서비스 모드에서 회복될 때까지 기다리는 중(%d초).'%round(left),flush=True)
         time.sleep(left)
 
 
 def _sony_pids():
     backend=usb.backend.libusb1.get_backend(find_library=libusb_package.find_library)
-    found=['%04x'%d.idProduct for d in usb.core.find(find_all=True,idVendor=0x054c,backend=backend)]
-    if HOST_SONY_PIDS is not None:
-        for pid in HOST_SONY_PIDS():
-            if pid not in found:found.append(pid)
-    return found
+    return ['%04x'%d.idProduct for d in usb.core.find(find_all=True,idVendor=0x054c,backend=backend)]
+
+
+def wait_normal_return(seconds=10):
+    """Observe the return to normal USB; a swallowed stop error is not proof."""
+    deadline=time.monotonic()+seconds
+    while True:
+        try:pids=_sony_pids()
+        except usb.core.USBError as exc:
+            if getattr(exc,'backend_error_code',None)!=-4:raise
+            pids=[]
+        if '0e8a' in pids and '0336' not in pids:return True
+        if time.monotonic()>=deadline:return False
+        time.sleep(.25)
 
 
 def _wait_for(pid,seconds,seen,prepare=None):
     """Enumerate only; record every Sony identity seen while waiting."""
-    deadline=time.monotonic()+seconds
+    started=time.monotonic()
+    deadline=started+seconds
     prepared=False
+    last=None
     while True:
-        for found in _sony_pids():
+        current=_sony_pids()
+        if current!=last:
+            print('USB ID: '+(', '.join('054C:'+p.upper() for p in current) or '감지되지 않음')+
+                  f'; {pid:04X} 대기 중; 단계 경과 {time.monotonic()-started:.1f}초',flush=True)
+            last=current
+        for found in current:
             if found not in seen:seen.append(found)
-        if prepare is not None and not prepared and '%04x'%pid in seen:
-            try:prepare()
-            except Exception as exc:
-                # Authentication already moved the camera to this identity;
-                # never authenticate again from here.
-                raise RuntimeError('서비스 ID %04x의 드라이버 준비에 실패했습니다(%s). 카메라가 서비스 모드에 머물러 있을 수 있으니 다시 인증하지 마세요. '
-                                   'Zadig로 이 ID에 WinUSB를 설치한 뒤 USB를 뽑고 배터리를 약 1분간 분리했다가 다시 시도하세요. 이번에는 카메라에 쓰지 않았습니다.'%(pid,exc)) from exc
-            prepared=True
-            # Installing a driver can outlast the wait and re-enumerates the
-            # device; give the rebound interface a fresh window to open.
-            deadline=max(deadline,time.monotonic()+seconds)
+        if prepare is not None and not prepared:
+            present=SERVICE_DRIVER_PRESENT() if SERVICE_DRIVER_PRESENT is not None else False
+            if present or (SERVICE_DRIVER_PRESENT is None and '%04x'%pid in current):
+                if '%04x'%pid not in seen:seen.append('%04x'%pid)
+                prepare();prepared=True
+                # Driver installation/UAC must not consume the interface's
+                # re-enumeration budget. Re-open the new device, not a stale handle.
+                deadline=time.monotonic()+seconds
         try:return get_device(pid)
-        except (RuntimeError,usb.core.USBError,NotImplementedError) as exc:
-            # Right after a driver install the interface may still be
-            # rebinding; that is retried as enumeration. Otherwise only the
-            # existing not-present/not-readable RuntimeError is retried.
-            if not isinstance(exc,RuntimeError) and not prepared:raise
-            if time.monotonic()>=deadline:return None
-            time.sleep(.5)
+        except usb.core.USBError as exc:
+            if getattr(exc,'backend_error_code',None)!=-4:raise
+        except RuntimeError:pass
+        if time.monotonic()>=deadline:return None
+        time.sleep(.5)
 
 
 def _rescue_service():
@@ -332,12 +348,19 @@ def _rescue_service():
         try:auth.start();auth.authenticate()
         except Exception:pass
         auth.stop()
-        print('읽기 전용 통신 오류 후 카메라를 서비스 모드에서 빠져나오게 했습니다(카메라에 쓰지 않음).',flush=True)
-        return True
-    except Exception as exc:
-        print('카메라가 서비스 모드에서 자동으로 빠져나오지 못했습니다(%s). USB를 뽑고 배터리를 약 1분간 분리한 뒤 다시 켜세요.'%exc,flush=True)
+        # stop() in the vendored protocol intentionally ignores USB errors.
+        # Only observed re-enumeration can establish a successful exit.
+        usb.util.dispose_resources(dev);dev=None
+        if wait_normal_return():
+            print('읽기 전용 통신 오류 후 카메라가 일반 USB ID로 복귀했음을 확인했습니다(카메라에 쓰지 않음).',flush=True)
+            return True
+        print('서비스 모드 종료 요청은 끝났지만 0E8A 복귀가 아직 확인되지 않았습니다. 로그를 보존하고 안내에 따라 전원을 완전히 껐다 켜며 인증을 반복하지 마세요.',flush=True)
         return False
-    finally:usb.util.dispose_resources(dev)
+    except Exception as exc:
+        print('카메라가 자동으로 서비스 모드를 종료하지 못했습니다(%s). USB를 뽑고 배터리를 약 1분 분리했다가 다시 켜세요.'%exc,flush=True)
+        return False
+    finally:
+        if dev is not None:usb.util.dispose_resources(dev)
 
 
 class Session:
@@ -362,7 +385,7 @@ class Session:
                 # Standard USB strings remain usable when the storage LUN and
                 # DevInfoSender_GetModelInfo are busy. Neither is a service gate.
                 model=usb.util.get_string(dev,dev.iProduct) if dev.iProduct else None
-                if model!=core.MODEL:raise RuntimeError('지원 대상: '+core.MODEL+'; USB 모델 불일치')
+                if model!=core.MODEL:raise RuntimeError(core.MODEL+'만 지원합니다. USB 모델이 일치하지 않습니다')
                 auth=SonySenserAuthDevice(GenericUsbDriver(Bounded(dev,20)))
                 auth.start();auth.authenticate()
                 # An authentication error is not retried or followed by stop.
@@ -371,16 +394,16 @@ class Session:
             self.dev=_wait_for(0x0336,SERVICE_WAIT,seen,prepare=SERVICE_DRIVER_SETUP)
             if self.dev is not None:break
             if '0336' in seen:
-                raise RuntimeError('서비스 ID 0336이 나타났지만 인터페이스를 열 수 없습니다. 드라이버와 USB 로그를 보존하고, 다시 인증하지 마세요.')
+                raise RuntimeError('서비스 ID 0336이 나타났지만 인터페이스를 열 수 없습니다. 드라이버와 USB 로그를 보존하고 다시 인증하지 마세요.')
             # No service identity ever appeared, so no service session exists
             # and nothing was sent to the camera after authentication.
-            print('인증 후 카메라가 서비스 모드로 진입하지 않았습니다(그동안 나타난 Sony USB ID: %s).'%(', '.join(seen) or '없음'),flush=True)
+            print('인증 후 카메라가 서비스 모드로 진입하지 않았습니다(감지된 Sony USB ID: %s).'%(', '.join(seen) or '없음'),flush=True)
             if attempt==SERVICE_ATTEMPTS:
-                raise RuntimeError('서비스 ID가 나타나지 않았습니다. 처음이라면 문서에 따라 0336 드라이버를 설치하세요(%d회 시도)'%attempt)
+                raise RuntimeError('서비스 ID가 나타나지 않았습니다. 처음 연결이라면 문서에 따라 0336 드라이버를 설치하세요(%d회 시도)'%attempt)
             if _wait_for(0x0e8a,60,seen) is None:
-                raise RuntimeError('서비스 ID가 나타나지 않았고, 카메라도 일반 USB로 돌아오지 않았습니다. 카메라에서 「대용량 저장장치(MSC)」를 선택한 뒤 다시 연결하세요')
+                raise RuntimeError('서비스 ID가 나타나지 않았고 카메라도 일반 USB로 돌아오지 않았습니다. 카메라에서 "대용량 저장장치(MSC)"를 선택한 뒤 다시 연결하세요')
             _service_exit=time.monotonic()
-            print('카메라가 일반 USB로 돌아왔습니다. 잠시 대기 후 자동으로 재시도합니다(%d/%d회).'%(attempt+1,SERVICE_ATTEMPTS),flush=True)
+            print('카메라가 일반 USB로 복귀했습니다. 대기 후 자동으로 다시 시도합니다(%d/%d회).'%(attempt+1,SERVICE_ATTEMPTS),flush=True)
         time.sleep(2)
         if sys.platform=='darwin':
             from macos_host import claim_camera_interface
@@ -395,7 +418,7 @@ class Session:
             self.camera=SonySenserCamera(self.channel)
             snapshot=self.call(self.camera.getBackupPresetData,True)
             self.identity=service_identity(snapshot,model)
-            if self.expected and self.identity!=self.expected:raise RuntimeError('현재 카메라 본체가 백업한 본체와 다릅니다')
+            if self.expected and self.identity!=self.expected:raise RuntimeError('현재 본체가 백업된 본체와 다릅니다')
         except BaseException:
             try:
                 if authenticated and self.healthy:self.auth.stop();_service_exit=time.monotonic()
@@ -418,7 +441,7 @@ class Session:
                 backend=usb.backend.libusb1.get_backend(find_library=libusb_package.find_library)))
         if stopped:_service_exit=time.monotonic()
     def call(self,method,*args):
-        if not self.healthy:raise RuntimeError('세션 결과를 알 수 없어 이후 명령을 중지합니다')
+        if not self.healthy:raise RuntimeError('세션 결과가 불확실해 후속 명령을 중지합니다')
         if getattr(method,'__name__','') in ('writeBackup','saveBackup'):self.mutating=True
         self.backend.reset()
         try:return method(*args)
@@ -427,13 +450,13 @@ class Session:
         if cmd not in [15,16,17,18]:raise ValueError('허용되지 않은 Jiritsu 명령입니다')
         if cmd in (16,18):self.mutating=True
         response,out=self.call(self.channel.sendSenserPacket,0x40,struct.pack('<HH',0x1001,cmd)+data)
-        if response or len(out)<4:raise RuntimeError('Jiritsu 응답 형식 오류')
+        if response or len(out)<4:raise RuntimeError('Jiritsu 응답 형식이 잘못되었습니다')
         status=struct.unpack_from('<I',out)[0]
         if missing and status==0x10000006:return None
-        if status:raise RuntimeError(f'Jiritsu 상태 {status:#x}')
+        if status:raise JiritsuError(status,cmd,data[0] if data else None)
         return out[4:]
     def select(self,path):
-        if not path.startswith('/tmp/jiritsu/') or '\0' in path or len(path)>510:raise ValueError('경로 불일치')
+        if not path.startswith('/tmp/jiritsu/') or '\0' in path or len(path)>510:raise ValueError('경로가 올바르지 않습니다')
         self.jiritsu(15,b'\0'+path.encode('ascii')+b'\0')
     def read(self,path,missing=False):self.select(path);return self.jiritsu(17,b'\0\xff\0',missing)
     def temp(self,name,data=None,remove=False):
@@ -448,11 +471,11 @@ class Session:
         if key not in core.CP_KEYS:raise ValueError('허용되지 않은 CP 유닛입니다')
         return self.call(self.camera._sendAdjustControlPacket,0x603,0x40,struct.pack('<II',key,1))
     def cp_write(self,key,data):
-        if key not in core.CP_KEYS or len(data)!={core.CP_KEYS[0]:8192,core.CP_KEYS[1]:28672}[key]:raise ValueError('CP 쓰기 대상 또는 길이 불일치')
+        if key not in core.CP_KEYS or len(data)!={core.CP_KEYS[0]:8192,core.CP_KEYS[1]:28672}[key]:raise ValueError('CP 쓰기 대상 또는 길이가 일치하지 않습니다')
         self.mutating=True
         return self.call(self.camera._sendAdjustControlPacket,0x603,0x41,struct.pack('<II',key,1)+data)
     def ap_write(self,key,data):
-        if key not in core.AP_KEYS or len(data)!=1:raise ValueError('AP 바인딩 대상 또는 길이 불일치')
+        if key not in core.AP_KEYS or len(data)!=1:raise ValueError('AP 바인딩 대상 또는 길이가 일치하지 않습니다')
         self.mutating=True
         return self.call(self.camera.writeBackup,key,data)
 
