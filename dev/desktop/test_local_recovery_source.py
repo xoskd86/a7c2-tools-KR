@@ -38,7 +38,7 @@ def test_explicit_file_takes_precedence_over_host_default(tmp_path,monkeypatch):
 def test_missing_host_source_stops_before_preparation(tmp_path,monkeypatch):
     source=configure(tmp_path,monkeypatch);source.unlink()
     with patch.object(official,'prepare') as prepare:
-        with pytest.raises(ValueError,match='本机恢复来源不可用'):official.prepare_restore({})
+        with pytest.raises(ValueError,match='로컬 복구 원본을 사용할 수 없습니다'):official.prepare_restore({})
     prepare.assert_not_called()
 
 

@@ -81,7 +81,7 @@ def test_trial_does_not_retry_an_unknown_write_result(trial):
 def test_trial_refuses_uninstalled_custom_runtime(trial):
     before, _, _ = trial
     with patch.object(direct.device_layout, 'structural', return_value={'first_install': True, 'mask': 0}):
-        with pytest.raises(ValueError, match='已安装'):
+        with pytest.raises(ValueError, match='이미 설치된'):
             direct.plan(before, None, 'preview_native')
 
 

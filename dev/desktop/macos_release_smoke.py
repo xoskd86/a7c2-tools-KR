@@ -22,9 +22,9 @@ def run():
         assert VERSION=='3.11'
         assert guide.steps.count()==3 and guide.driver_pane is None
         assert guide.driver_button is None and len(guide.panels)==1
-        assert view.nav_items['drivers'].text()=='USB 连接'
+        assert view.nav_items['drivers'].text()=='USB 연결'
         assert guide.steps.widget(0).isAncestorOf(view.fields['firmware_source'])
-        assert not any('驱动' in label.text() for label in guide.findChildren(W.QLabel))
+        assert not any('드라이버' in label.text() for label in guide.findChildren(W.QLabel))
         assert not any(guide.isAncestorOf(button) for button in (
             view.page_widgets['drivers'].findChild(W.QPushButton,'action_usb_prepare'),))
         with patch.object(view,'launch',side_effect=AssertionError('Navigation accessed worker')):
@@ -36,7 +36,7 @@ def run():
         assert guide.steps.widget(0).isAncestorOf(view.fields['firmware_source'])
         with patch.object(W.QMessageBox,'information') as popup:
             guide.build_button.click()
-            assert popup.call_args.args[1]=='请选择本地固件'
+            assert popup.call_args.args[1]=='로컬 펌웨어를 선택하세요'
         for action,button in (('firmware_trust_install',guide.trust_button),
                               ('firmware_settings_install',guide.config_button)):
             with patch.object(view,'launch',return_value=True) as launch:

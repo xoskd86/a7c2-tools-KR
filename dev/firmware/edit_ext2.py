@@ -37,7 +37,7 @@ def main(plan_path=None,*,debugfs='debugfs',e2fsck='e2fsck'):
                               creationflags=0x08000000 if os.name=='nt' else 0,timeout=120)
         stdout=result.stdout.decode('utf-8',errors='replace');stderr=result.stderr.decode('utf-8',errors='replace')
         print(stdout+stderr,end='',flush=True)
-        if result.returncode:raise ValueError('镜像工具执行失败：'+stderr[-2000:])
+        if result.returncode:raise ValueError('이미지 도구 실행 실패: '+stderr[-2000:])
         return stdout
     def entry_command(operation,path,*,before='',after='',write=False):
         target=PurePosixPath(path)

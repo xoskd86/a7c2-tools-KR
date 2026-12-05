@@ -61,7 +61,7 @@ def test_loaded_previous_filename_is_not_used_as_the_next_inactive_slot():
     _,first,one,_=sound.configuration(b'',bytes(64),'mechanical')
     _,second,two,_=sound.configuration(first,bytes(64),'electronic')
     third=next(name for name in sound.FILES if name not in (one,two))
-    with pytest.raises(ValueError,match='暂无空闲音频位置'):
+    with pytest.raises(ValueError,match='빈 오디오 슬롯이 없습니다'):
         sound.configuration(second,bytes(64),'mechanical',reserved_names={third})
 
 
@@ -123,7 +123,7 @@ def test_unknown_write_keeps_pending_and_never_replays(tmp_path):
     state['conversion']=str(conversion);state['pending']=dict(command='install',job=str(root/'missing'))
     sound_cli.save(root,state)
     with patch('trial.factory') as factory:
-        with pytest.raises(ValueError,match='结果还没确认'):
+        with pytest.raises(ValueError,match='결과가 아직 확인되지 않았으므로'):
             sound.run(dict(workspace=str(root),firmware='2.01',sound_target='both',power_confirmed=True))
         factory.assert_not_called()
 

@@ -47,7 +47,7 @@ def test_voice_sidecar_has_complete_files_and_no_project_programs(tmp_path):
 
 def test_voice_failure_preserves_project_backup_without_false_completion(tmp_path):
     camera=Camera(values())
-    with pytest.raises(ValueError,match='语音包备份未完成'):
+    with pytest.raises(ValueError,match='음성 팩 백업이 완료되지 않았습니다'):
         backup.run(arguments(tmp_path,include_voice=True),tmp_path,factory=lambda:camera)
     folder=tmp_path/'backup'
     assert checkpoint.read(folder/'checkpoint.private.zip')[1]==values()

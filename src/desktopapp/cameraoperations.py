@@ -21,11 +21,11 @@ def look_rows(action,args):
     rows=args.get('operations',args.get('looks',[]))
     if action=='direct_look_import':rows=[dict(slot=args['slot'],path=args['look'],name=args.get('name'),action='write')]
     if action=='direct_slot_default':rows=[dict(slot=args['slot'],action='restore')]
-    if not rows:raise ValueError('请至少添加一个槽位操作。')
+    if not rows:raise ValueError('슬롯 작업을 하나 이상 추가하세요.')
     prepared=[];seen=set()
     for row in rows:
         slot=row.get('slot')
-        if type(slot)is not int or not 1<=slot<=6 or slot in seen:raise ValueError('每个槽位只添加一次，范围 1–6。')
+        if type(slot)is not int or not 1<=slot<=6 or slot in seen:raise ValueError('각 슬롯은 한 번만 추가할 수 있으며 범위는 1–6입니다.')
         seen.add(slot)
         if row.get('action','write')=='restore':
             from looktool.iconfile import from_text
@@ -35,7 +35,7 @@ def look_rows(action,args):
             title,payload=cameraapi.prepare_look(row.get('path')or row.get('file'),row.get('name')or None)
         else:raise ValueError('Unknown slot action')
         if not isinstance(title,str) or not 1<=len(title.encode('utf-8'))<=63 or any(ord(c)<32 for c in title):
-            raise ValueError('外观名称需为 1–63 UTF-8 字节。')
+            raise ValueError('룩 이름은 1–63 UTF-8 바이트여야 합니다.')
         prepared.append((slot,title,payload))
     return prepared
 
@@ -50,12 +50,12 @@ def run(action,args,job,*,connection=None):
         else:
             selection=args.get('sound_target',args.get('selection','electronic'))
             operation='custom' if action in ('sound_install','ssh_sound_custom') else 'on' if args['enabled'] else 'off'
-        if selection not in ('electronic','mechanical','both'):raise ValueError('请选择快门声音的应用范围。')
+        if selection not in ('electronic','mechanical','both'):raise ValueError('셔터음 적용 범위를 선택하세요.')
         if operation=='custom':
             from .actions.sound import converted_file
             payload=converted_file(args.get('sound_workspace')or args['workspace']).read_bytes()
             if not payload or len(payload)>51136 or len(payload)%64 or any(v>8 for v in payload[::32]):
-                raise ValueError('音效数据格式或长度不符。')
+                raise ValueError('사운드 데이터 형식 또는 길이가 올바르지 않습니다.')
     output=Path(args.get('workspace')or job);output.mkdir(parents=True,exist_ok=True)
     record=output/'command.private.json'
     had_unknown=False
@@ -80,19 +80,19 @@ def run(action,args,job,*,connection=None):
         if query:response=cameraapi.call(channel,'task')
         else:
             info=cameraapi.preflight(channel,look=look or had_unknown)
-            if info.get('api_protocol')!=2:raise ValueError('请先使用含最新版机内 API 的 3.10 固件；本次没有写入。')
+            if info.get('api_protocol')!=2:raise ValueError('최신 카메라 내 API가 포함된 3.10 이상 펌웨어를 먼저 사용하세요. 이번에는 쓰지 않았습니다.')
             if had_unknown and info.get('state')=='pending_reload':
                 recovered=dict(previous,phase='AWAITING_RELOAD',state='pending_reload',reload_required=True,
-                    result_reconciled=True,write_resubmitted=False,message='已自动确认上次文件写入完成；本次没有重发。')
+                    result_reconciled=True,write_resubmitted=False,message='지난 파일 쓰기 완료가 자동으로 확인되었으며 이번에는 다시 전송하지 않았습니다.')
                 write_json(record,recovered)
                 return recovered
             if look:
                 for slot,_,packet in rows:
-                    if slot not in info.get('slots',[]):raise ValueError('此槽位未启用：'+str(slot))
+                    if slot not in info.get('slots',[]):raise ValueError('이 슬롯은 활성화되어 있지 않습니다: '+str(slot))
                     cameraapi.require_look(info,packet)
-            elif operation not in info.get('sound_operations',[]):raise ValueError('机内 API 不支持此音效操作。')
+            elif operation not in info.get('sound_operations',[]):raise ValueError('카메라 내 API가 이 셔터음 작업을 지원하지 않습니다.')
             elif operation=='custom' and info.get('sound_loader_max_buffers')!=2:
-                raise ValueError('请先更新含声音缓冲共享修复的 3.10 固件或机内 API，再保存自定义声音。')
+                raise ValueError('사운드 버퍼 공유 수정이 포함된 3.10 이상 펌웨어 또는 카메라 내 API로 먼저 업데이트한 뒤 커스텀 소리를 저장하세요.')
             try:
                 requests=[('look',(slot,title),packet)for slot,title,packet in rows] if look else [('sound',(selection,operation),payload)]
                 for op,arguments,packet in requests:
@@ -101,7 +101,7 @@ def run(action,args,job,*,connection=None):
                     results.append(dict(operation=op,arguments=arguments,response=response))
                     state.update(phase='REPLIED',pending=None);write_json(record,state)
                     if response.get('state')!='pending_reload':
-                        raise RuntimeError(response.get('error')or '相机未确认写入完成；没有重试。')
+                        raise RuntimeError(response.get('error')or '카메라가 쓰기 완료를 확인하지 않았으므로 재시도하지 않았습니다.')
             except BaseException as exc:
                 # One status query can resolve a lost reply, but never resubmits.
                 replied=state.get('phase')=='REPLIED'

@@ -52,7 +52,7 @@ def test_old_firmware_is_not_sent_a_partial_color_or_name_write(tmp_path):
         def execute_api(self,command,payload):
             self.calls.append((command,payload));return {'state':'idle','slots':[1,2,3,4,5,6]}
     old=Old()
-    with pytest.raises(ValueError,match='未发送'):cameraapi.apply_look(old,2,source)
+    with pytest.raises(ValueError,match='전송하지 않았습니다'):cameraapi.apply_look(old,2,source)
     assert old.calls==[(cameraapi.COMMAND+' info',None)]
 
 

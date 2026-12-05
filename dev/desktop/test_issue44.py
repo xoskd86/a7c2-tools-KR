@@ -29,7 +29,7 @@ def test_only_the_reported_32bit_session_fields_are_accounted_for(core,key):
             (0,key,a,SimpleNamespace(attr=1,data=b.data)),
             (0,key,SimpleNamespace(attr=0,data=bytes(8)),SimpleNamespace(attr=0,data=bytes([1])*8))):
         assert not core.runtime_counter(chip,other,a2,b2)
-    with pytest.raises(ValueError,match='目標設定讀回不符'):
+    with pytest.raises(ValueError,match='대상 설정 리드백이 일치하지 않습니다|目標設定讀回不符'):
         core.verify_preservation([{key:a},{}],[{key:b},{}],{(0,key):bytes(4)})
 
 

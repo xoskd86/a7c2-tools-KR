@@ -27,8 +27,8 @@ COLORS = dict(
     success='#248a3d', warning='#b25000', warning_soft='#fff5e6', danger='#d70015', danger_soft='#fdecee',
 )
 ICONS = ROOT / 'src/desktopapp/assets'
-FONT = '"Segoe UI Variable Text","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei"'
-MONO = '"Cascadia Mono","SF Mono","Consolas","Menlo","Microsoft YaHei UI"'
+FONT = '"Segoe UI Variable Text","Segoe UI","Malgun Gothic","Apple SD Gothic Neo","PingFang SC","Microsoft YaHei UI","Microsoft YaHei"'
+MONO = '"Cascadia Mono","SF Mono","Consolas","Menlo","Malgun Gothic","Apple SD Gothic Neo","Microsoft YaHei UI"'
 
 
 def asset(name):

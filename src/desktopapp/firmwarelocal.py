@@ -28,17 +28,17 @@ BUILD_OUTPUTS = (
 
 def prepare_output(directory, *, inputs=()):
     """Build directly in the chosen folder, replacing only our own prior outputs."""
-    if not str(directory).strip():raise ValueError('请选择固件保存位置')
+    if not str(directory).strip():raise ValueError('펌웨어 저장 위치를 선택하세요')
     out=Path(directory).resolve()
-    if out.exists() and not out.is_dir():raise ValueError('固件保存位置必须是文件夹')
+    if out.exists() and not out.is_dir():raise ValueError('펌웨어 저장 위치는 폴더여야 합니다')
     protected=[Path(value).resolve() for value in inputs if value]
     targets=[out/name for name in BUILD_OUTPUTS]
     # Resolve all recursive targets before touching any prior output.
     for target in targets:
         resolved=target.resolve()
-        if not resolved.is_relative_to(out):raise ValueError('构建输出指向保存目录之外：'+str(target))
+        if not resolved.is_relative_to(out):raise ValueError('빌드 출력이 저장 폴더 밖을 가리킵니다: '+str(target))
         if any(value==resolved or value.is_relative_to(resolved) for value in protected):
-            raise ValueError('来源文件与构建产物重名，请将来源文件移到保存目录之外：'+str(target))
+            raise ValueError('원본 파일과 빌드 산출물 이름이 같습니다. 원본 파일을 저장 폴더 밖으로 옮기세요: '+str(target))
     out.mkdir(parents=True,exist_ok=True)
     for target in targets:
         if target.is_symlink():target.unlink()
@@ -57,7 +57,7 @@ def finish_output(out, report, job):
     for target in targets:
         resolved=target.resolve()
         if not resolved.is_relative_to(out) or records.is_relative_to(resolved):
-            raise ValueError('构建清理目录超出保存位置或包含任务记录：'+str(target))
+            raise ValueError('빌드 정리 폴더가 저장 위치를 벗어나거나 작업 기록을 포함합니다: '+str(target))
     records.mkdir(parents=True,exist_ok=False)
     for name in ('baseline','ssh','firmware-public.pem','signature.private.json',
                  'composition.private.json','capacity.private.json'):
@@ -95,7 +95,7 @@ def tools():
 def version_bytes(value):
     import re
     if not re.fullmatch(r'[0-9]\.[0-9]{2}',value):
-        raise ValueError('固件头版本使用 Sony 格式，例如 3.10，而不是 3.1.0')
+        raise ValueError('펌웨어 헤더 버전은 3.1.0이 아니라 3.10 같은 Sony 형식을 사용하세요')
     major,minor=value.split('.')
     return int(major,16),int(minor,16)
 
@@ -115,7 +115,7 @@ def decode(source,destination):
     with Path(destination).open('rb') as stream:
         contents=fdat.readFdat(stream)
         if (contents.model,contents.version)!=(MODEL,'2.01'):
-            raise ValueError('请选择官方 ILCE-7CM2 2.01 固件')
+            raise ValueError('공식 ILCE-7CM2 2.01 펌웨어를 선택하세요')
     return cipher
 
 
@@ -218,11 +218,11 @@ def build(args,job):
         container=args.get('signing_container') or args['sony_firmware']
         with Path(container).open('rb') as source:
             if source.read(8)==tools()[0].fdatHeaderMagic:
-                raise ValueError('请选择原始官方 BODYDATA.DAT；应用会自动签名，不需要手动选择密钥')
+                raise ValueError('원본 공식 BODYDATA.DAT를 선택하세요. 앱이 자동으로 서명하므로 키를 수동 선택할 필요가 없습니다')
     signing_private=args.get('signing_private_key')
     signing_public=args.get('signing_public_key')
     if bool(signing_private)!=bool(signing_public):
-        raise ValueError('签名时请同时选择配对的 RSA 私钥和公钥')
+        raise ValueError('서명 시 짝이 맞는 RSA 개인키와 공개키를 함께 선택하세요')
     check_environment()
     out=prepare_output(args['workspace'],inputs=(args.get('sony_firmware'),args.get('signing_container'),
         args.get('signing_private_key'),args.get('signing_public_key'),(args.get('custom_sound')or{}).get('source'),
@@ -281,7 +281,7 @@ def build(args,job):
         report['packaged_wbi']=invalidate_packaged_wbi(originals/'wbi.img',wbi)
         replacements[WBI_IMAGE_NAME]=wbi
         from .screenreader import NAMES,LANGUAGES
-        if set(voice_sources)!=set(NAMES):raise ValueError('官方无障碍语音资源不完整，未删除任何来源文件')
+        if set(voice_sources)!=set(NAMES):raise ValueError('공식 접근성 음성 리소스가 완전하지 않아 원본 파일을 삭제하지 않았습니다')
         source_records=modules()[1].backup_records(current['settings-ram.bin'])
         target,wanted,selected,resource_files,composition=firmwarefeatures.compose(current,source_records,args)
         write_json(out/'composition.private.json',composition)
@@ -414,7 +414,7 @@ def finish_signing(args,candidate,out,report):
     container=args.get('signing_container') or args['sony_firmware']
     with Path(container).open('rb') as source:decoded_source=source.read(8)==tools()[0].fdatHeaderMagic
     if decoded_source:
-        raise ValueError('自动签名需要官方 BODYDATA.DAT 容器，请选择原始 DAT，不要选择已解码 FDAT')
+        raise ValueError('자동 서명에는 공식 BODYDATA.DAT 컨테이너가 필요합니다. 디코딩된 FDAT가 아니라 원본 DAT를 선택하세요')
     signed=sign_candidate(candidate,container,
                           args['signing_private_key'],args['signing_public_key'],
                           Path(out)/'candidate.RESEARCH.DAT')
@@ -427,4 +427,4 @@ def finish_signing(args,candidate,out,report):
     report.update(phase=signed['phase'],signed=True,plaintext_candidate=str(candidate),
                   candidate=signed['candidate'],signature_validation=signed,
                   note='Owner-signed offline DAT candidate. First trust installation, boot and physical card update remain unverified.')
-    print('固件已生成：'+str(final)+'。SD 卡只需要这份 BODYDATA.DAT。',flush=True)
+    print('펌웨어가 생성되었습니다: '+str(final)+'. SD 카드에는 이 BODYDATA.DAT 파일만 있으면 됩니다.',flush=True)

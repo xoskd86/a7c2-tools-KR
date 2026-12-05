@@ -16,7 +16,7 @@ def run(folder):
         assert 'ssh_update_baseline'not in view.fields and 'ssh_update_work'not in view.fields
         advanced=view.page_widgets['advanced']
         texts=[w.text()for w in advanced.findChildren(W.QLabel)]+[w.text()for w in advanced.findChildren(W.QToolButton)]
-        assert not any('滤镜构建记录'in t or'baseline'in t or'本次更新目录'in t for t in texts)
+        assert not any('룩 빌드 기록'in t or'baseline'in t or'이번 업데이트 폴더'in t for t in texts)
         view.fields['ssh_update_ip'].setText('192.0.2.2')
         with patch.object(view,'launch')as launch:
             advanced.findChild(W.QPushButton,'action_ssh_connect').click()

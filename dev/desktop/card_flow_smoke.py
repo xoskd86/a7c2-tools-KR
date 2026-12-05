@@ -26,9 +26,9 @@ def run():
         assert not view.config_install_button.isEnabled()
         view.process=None
         message=reloadguide.text(mode='trust_install')
-        assert '写入所选功能配置'in message and '不执行额外配置脚本'in message
-        assert '自动写入所选配置'not in message
-        assert '先' in view.firmware_config_notice.text()
+        assert '선택한 기능 설정을 기록'in message and '별도 설정 스크립트를 실행하지 않습니다'in message
+        assert '자동으로 선택한 설정 기록'not in message
+        assert '먼저' in view.firmware_config_notice.text()
         assert view.trust_install_button is not None
     finally:view.close()
     return dict(version=VERSION,USB_preflash_configuration=True,selection_synchronized=True,

@@ -61,9 +61,9 @@ def test_failed_install_with_unknown_write_cannot_be_started_again(view,tmp_path
 
 
 def test_preflight_preserves_existing_record_and_requires_explicit_source(tmp_path):
-    with pytest.raises(ValueError,match='已存在'):
+    with pytest.raises(ValueError,match='이미 존재합니다'):
         trustinstall.validate_request('firmware_trust_install',dict(workspace=str(tmp_path)))
-    with pytest.raises(ValueError,match='先选择'):
+    with pytest.raises(ValueError,match='먼저'):
         trustinstall.validate_request('firmware_trust_restore',dict(workspace=str(tmp_path/'new')))
     assert list(tmp_path.iterdir())==[]
 

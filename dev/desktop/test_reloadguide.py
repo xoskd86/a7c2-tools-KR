@@ -31,21 +31,21 @@ class ReloadGuideTests(unittest.TestCase):
         result=dict(phase='temporary_pcm_registered_cold_reload_required_after_test')
         self.assertFalse(reloadguide.required('sound_audition',result))
         notice=reloadguide.sound_notice('sound_audition',result)
-        for phrase in ('保持相机开机','电子快门','取下电池','临时音效消失','恢复试听前的声音','保存到所选快门'):
+        for phrase in ('전원을 켠 상태로','전자 셔터','배터리를 최소 1분','임시 효과음이 사라지고','이전 소리로 돌아옵니다','선택한 셔터에 저장'):
             self.assertIn(phrase,notice['text'])
-        self.assertNotIn('记录',notice['text']);self.assertNotIn('确认试听正确',notice['text'])
+        self.assertNotIn('기록',notice['text']);self.assertNotIn('미리 듣기 확인',notice['text'])
 
     def test_install_prerequisites_have_distinct_guidance_not_failure_or_fake_completion(self):
         for phase in ('sound_conversion_required',):
             notice=reloadguide.sound_notice('sound_install',dict(phase=phase))
-            self.assertIn('保存尚未开始',notice['title'])
-            self.assertIn('等待操作',notice['status'])
+            self.assertIn('저장을 시작하지 못했습니다',notice['title'])
+            self.assertIn('작업 대기',notice['status'])
         for phase in ('needs_review','installed_cold_test_pending'):
             self.assertIsNone(reloadguide.sound_notice('sound_install',dict(phase=phase)))
 
 
 def test_generic_instructions_need_no_manual_confirmation():
     message=reloadguide.text()
-    assert '至少等待 1 分钟'in message
-    assert '继续安装'not in message
-    assert '已断电恢复原声，记录恢复完成'not in message
+    assert '최소 1분 이상 기다리세요'in message
+    assert '설치 계속'not in message
+    assert '원본 소리로 복구됨, 복구 완료 기록'not in message

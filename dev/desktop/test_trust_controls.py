@@ -31,7 +31,7 @@ def test_both_restore_buttons_dispatch_same_original_transaction(view,tmp_path):
     view.settings['trust_install_work']=str(original)
     with patch.object(view,'launch')as launch:
         for button in (view.trust_restore_button,view.advanced_trust_restore_button,view.install_guide.trust_restore_button):
-            assert '恢复授信' in button.text() and '原厂公钥' in button.text()
+            assert '신뢰 복원' in button.text() and '순정 공개키' in button.text()
             button.click()
     assert launch.call_count==3
     destinations=[]

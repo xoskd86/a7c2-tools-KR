@@ -9,13 +9,13 @@ def options(args):
     selection(args)
     custom=bool(args.get('custom_looks',bool(args.get('preset_pack') or args.get('looks'))))
     if args.get('voice_cleanup') is False:
-        raise ValueError('本地固件必须删除无障碍语音音频并禁用语音指南')
+        raise ValueError('로컬 펌웨어는 접근성 음성 오디오를 제거하고 음성 가이드를 비활성화해야 합니다')
     if (args.get('ssh') or args.get('preset_pack') or args.get('looks')) and not custom:
-        raise ValueError('索尼云创接口和外观素材依赖启用自定义创意外观')
+        raise ValueError('Sony Imaging Cloud 인터페이스와 룩 리소스는 커스텀 크리에이티브 룩 활성화가 필요합니다')
     if args.get('precapture'):
-        raise ValueError('预拍摄支线尚未完成整合与连续流程验证，本次不生成固件；其他选项未被忽略')
+        raise ValueError('사전 촬영 브랜치는 아직 통합 및 연속 흐름 검증이 끝나지 않아 이번에는 펌웨어를 생성하지 않습니다(다른 옵션은 무시되지 않음)')
     fixed=bool(args.get('fixed_looks',custom))
-    if fixed and not custom:raise ValueError('固定外观数据区依赖自定义创意外观')
+    if fixed and not custom:raise ValueError('고정 룩 데이터 영역은 커스텀 크리에이티브 룩 활성화가 필요합니다')
     return dict(custom_looks=custom,fixed_looks=fixed,vertical=bool(args.get('vertical')),voice_cleanup=True,precapture=False,
                 ssh=bool(args.get('ssh')),sound=bool(args.get('sound')),fl23=bool(args.get('fl23',True)),
                 whitebalance=bool(args.get('whitebalance')))
@@ -37,7 +37,7 @@ class Composition:
                 for i,(a,b) in enumerate(zip(old,new)):
                     if a==b:continue
                     key=(filename,at+i)
-                    if key in self.owners and self.owners[key]not in replaces:raise ValueError('功能写入冲突：'+name+' / '+self.owners[key]+' / '+filename+' / '+hex(at+i))
+                    if key in self.owners and self.owners[key]not in replaces:raise ValueError('기능 쓰기 충돌: '+name+' / '+self.owners[key]+' / '+filename+' / '+hex(at+i))
                     rows.append(key)
         for key in rows:self.owners[key]=name
         self.current.update(changes);self.rows.append(dict(feature=name,changed_bytes=len(rows)))
@@ -74,7 +74,7 @@ def resources(current,records,features,selected=()):
         from verticaltool import portraitlayout,portraitgauge
         from . import portraitresources
         # Starting from official bytes: no old compensated AP layout is accepted.
-        if portraitlayout.active(current['appFw.so']):raise ValueError('旧竖屏补偿不能与独立竖屏资源组合')
+        if portraitlayout.active(current['appFw.so']):raise ValueError('기존 세로 보정 패치는 독립 세로 리소스와 함께 사용할 수 없습니다')
         for at,expected in ((portraitgauge.OFFSET,portraitgauge.BEFORE),(portraitgauge.VERTICAL_OFFSET,portraitgauge.VERTICAL_BEFORE)):
             if current['appFw.so'][at:at+len(expected)]!=expected:raise ValueError('Native portrait gauge layout differs')
         for i,raw in enumerate(portraitresources.targets(icons)):
@@ -124,7 +124,7 @@ def compose(current,records,args):
     composition.apply('voice-disable',programs);target.update(composition.current)
     for chip in (0,1):
         for key,value in fields[chip].items():
-            if key in wanted[chip] and wanted[chip][key]!=value:raise ValueError('功能设置冲突：'+hex(key))
+            if key in wanted[chip] and wanted[chip][key]!=value:raise ValueError('기능 설정 충돌: '+hex(key))
         wanted[chip].update(fields[chip])
     device_layout.structural(target['appFw.so'],target['cpapp-b.bin'])
     if photoio.present(target['cpapp-b.bin']):photoio.inspect(target['cpapp-b.bin'])

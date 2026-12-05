@@ -193,7 +193,7 @@ def replace_completed_marker(camera, root, previous_jobs):
             raise ValueError('Known prior sound marker replacement did not complete')
         return dict(completed_prior_marker_replaced=True,previous_job=str(path),
                     previous_cp_handle_released=False,camera_firmware_written=False)
-    raise ValueError('现有声音标记无法对应到已完成的试听报告，已保存原标记；未覆盖未知运行任务。')
+    raise ValueError('기존 사운드 마커가 완료된 미리 듣기 보고서와 일치하지 않아 원본 마커를 저장했으며 알 수 없는 실행 작업을 덮어쓰지 않았습니다.')
 
 
 
@@ -229,10 +229,10 @@ def run(root, original_job, zig=None, *, payload=None, register=False, wire_form
             ap = camera.read('/usr/lib/appFw.so')
             cp = camera.read('/cp/cpapp-b.bin')
             if cp[candidate.OFFSET:candidate.OFFSET+2]==candidate.BEFORE:
-                raise ValueError('当前相机的电子快门声音尚未开启，请先开启；本次没有注册试听声音。')
+                raise ValueError('현재 카메라의 전자 셔터음이 꺼져 있으므로 먼저 켜세요. 이번에는 미리 듣기 소리를 등록하지 않았습니다.')
             candidate.guard(ap, cp, installed=True)
             if register and not candidate.is_current(cp):
-                raise ValueError('请重新开启电子快门声以更新机械快门过滤，再进行试听；本次未注册声音。')
+                raise ValueError('기계식 셔터 필터를 업데이트하려면 전자 셔터음을 다시 켠 뒤 미리 듣기를 진행하세요. 이번에는 소리를 등록하지 않았습니다.')
             worker = build(ap, root / 'build', zig, payload=payload, register=register, wire_format=wire_format, lease_token=token)
             camera.programs_pinned = True
             if register and replace_jobs:

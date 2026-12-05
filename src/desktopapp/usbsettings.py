@@ -16,7 +16,7 @@ def targets(args):
     if args.get('voice_cleanup'):
         fields.update({0x02cf0475: b'\1', 0x02cf13c5: b'\0'})
     if not fields:
-        raise ValueError('请至少选择一项刷前配置')
+        raise ValueError('플래싱 전 설정을 하나 이상 선택하세요')
     return fields
 
 
@@ -29,7 +29,7 @@ def plan(args, ap, ram, saved):
         for records in (ram, saved):
             row = records[0].get(key)
             if row is None or row.attr != attr or len(row.data) != 1:
-                raise ValueError('功能配置的原厂字段格式不符：' + hex(key))
+                raise ValueError('기능 설정의 순정 필드 형식이 일치하지 않습니다: ' + hex(key))
     if args.get('vertical'):
         verticalpersist.field(ap, ram, True)
     if args.get('voice_cleanup'):
@@ -86,7 +86,7 @@ def apply(camera, owner, args, ap, before):
         owner.state['setting_writes'].append(hex(key))
         owner.save()
         if camera.property_read(key) != fields[key]:
-            raise ValueError('设置写入读回不符：' + hex(key))
+            raise ValueError('설정 쓰기 리드백이 일치하지 않습니다: ' + hex(key))
     if changed:
         owner.state['setting_save_attempted'] = True
         owner.save('SAVING_SETTINGS')
@@ -119,8 +119,8 @@ def run(args, job, *, factory=None):
             owner.state['version_hex'] = version.hex()
             owner.save()
             if version not in (b'\x01\x02', b'\x10\x03', b'\x11\x03'):
-                raise ValueError('刷前配置仅支持官方 2.01 或现有 3.10／3.11；本次尚未写入设置')
-            print('读取当前程序与设置，准备刷前配置…', flush=True)
+                raise ValueError('플래싱 전 설정은 공식 2.01 또는 기존 3.10／3.11만 지원합니다. 이번에는 설정을 쓰지 않았습니다')
+            print('현재 프로그램과 설정을 읽어 플래싱 전 설정을 준비하는 중…', flush=True)
             ap = camera.read('/usr/lib/appFw.so')
             cp = camera.read('/cp/cpapp-b.bin')
             owner.raw('appFw.so', ap)
@@ -139,11 +139,11 @@ def run(args, job, *, factory=None):
                     extras=('a7c2.probe.result',))
                 camera.confirm_identity(proof)
             before = capture(camera, owner, 'before')
-            print('通过原设置接口保存所选刷前配置…', flush=True)
+            print('순정 설정 인터페이스를 통해 선택한 플래싱 전 설정을 저장하는 중…', flush=True)
             apply(camera, owner, args, ap, before)
         owner.state['normal_usb_returned'] = transport.wait_normal_return(15)
         if not owner.state['normal_usb_returned']:
-            raise ValueError('配置已保存，普通 USB 返回尚未确认；请保留记录，不要重复写入')
+            raise ValueError('설정은 저장되었지만 일반 USB 복귀가 아직 확인되지 않았습니다. 기록을 보존하고 반복 쓰기하지 마세요')
         owner.save('SETTINGS_PREPARED_FOR_CARD')
         print(PREFLASH_SETTINGS,flush=True)
         return dict(workspace=str(owner.root), phase='SETTINGS_PREPARED_FOR_CARD',

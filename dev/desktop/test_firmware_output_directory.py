@@ -32,7 +32,7 @@ def test_rebuild_replaces_outputs_and_keeps_unrelated_files(tmp_path):
 def test_input_conflict_is_detected_before_deleting_anything(tmp_path):
     (tmp_path/'build.private.json').write_text('keep evidence')
     source=tmp_path/'original.FDAT.private.bin';source.write_bytes(b'input')
-    with pytest.raises(ValueError,match='来源文件'):
+    with pytest.raises(ValueError,match='원본 파일'):
         firmwarelocal.prepare_output(tmp_path,inputs=(source,))
     assert source.read_bytes()==b'input'
     assert (tmp_path/'build.private.json').read_text()=='keep evidence'
@@ -40,7 +40,7 @@ def test_input_conflict_is_detected_before_deleting_anything(tmp_path):
 
 def test_selected_file_is_not_treated_as_a_directory(tmp_path):
     source=tmp_path/'file';source.write_bytes(b'keep')
-    with pytest.raises(ValueError,match='文件夹'):firmwarelocal.prepare_output(source)
+    with pytest.raises(ValueError,match='폴더여야 합니다'):firmwarelocal.prepare_output(source)
     assert source.read_bytes()==b'keep'
 
 
@@ -51,7 +51,7 @@ def test_recursive_output_cannot_escape_selected_folder(tmp_path,monkeypatch):
         if path==selected/'baseline':return tmp_path/'outside'
         return original(path,*args,**kwargs)
     monkeypatch.setattr(Path,'resolve',resolve)
-    with pytest.raises(ValueError,match='之外'):firmwarelocal.prepare_output(selected)
+    with pytest.raises(ValueError,match='밖을 가리킵니다'):firmwarelocal.prepare_output(selected)
     assert (selected/'build.private.json').read_text()=='keep'
 
 
@@ -64,7 +64,7 @@ def test_windows_error_output_is_readable(encoding):
 def test_missing_native_tools_fails_with_explanation(tmp_path,monkeypatch):
     monkeypatch.setattr(imageedit.sys,'platform','win32')
     monkeypatch.setattr(imageedit,'ROOT',tmp_path)
-    with pytest.raises(ValueError,match='Windows 镜像工具缺失'):imageedit.check_environment()
+    with pytest.raises(ValueError,match='Windows 이미지 도구가 누락되었습니다'):imageedit.check_environment()
 
 
 def test_windows_uses_bundled_executables(tmp_path,monkeypatch):
@@ -78,8 +78,8 @@ def test_windows_uses_bundled_executables(tmp_path,monkeypatch):
 
 def test_missing_environment_does_not_remove_previous_build(tmp_path,monkeypatch):
     previous=tmp_path/'candidate.RESEARCH.DAT';previous.write_bytes(b'old result')
-    def unavailable():raise ValueError('Windows 镜像工具缺失')
+    def unavailable():raise ValueError('Windows 이미지 도구가 누락되었습니다')
     monkeypatch.setattr(imageedit,'check_environment',unavailable)
-    with pytest.raises(ValueError,match='Windows 镜像工具缺失'):
+    with pytest.raises(ValueError,match='Windows 이미지 도구가 누락되었습니다'):
         firmwarelocal.build(dict(workspace=str(tmp_path),sony_firmware='unused.DAT',custom_looks=False),tmp_path)
     assert previous.read_bytes()==b'old result'

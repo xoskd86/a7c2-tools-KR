@@ -13,10 +13,10 @@ def run(folder):
         view.resize(1100,820);view.show();app.processEvents()
         assert view.pages.currentIndex()==0 and guide.steps.currentIndex()==0
         visible=[view.nav.item(i).text()for i in range(view.nav.count())if not view.nav.item(i).isHidden()]
-        assert visible[0]=='安装向导'and visible[-1]=='高级设置'and'连接设置'not in visible
-        assert not guide.findChildren(W.QTabBar)and guide.progress.text()=='第 1 步 / 共 4 步'
+        assert visible[0]=='설치 마법사'and visible[-1]=='고급 설정'and'연결 설정'not in visible
+        assert not guide.findChildren(W.QTabBar)and guide.progress.text()=='1단계 / 전체 4단계'
         assert guide.steps.count()==4
-        assert not any('准备 SD 卡'in label.text()for label in guide.findChildren(W.QLabel))
+        assert not any('SD 카드 준비'in label.text()for label in guide.findChildren(W.QLabel))
         assert view.text('firmware_update_version')=='3.11'and view.firmware_args()['update_version']=='3.11'
         checks.append('saved_301_does_not_override_default_311_and_no_SD_step')
         checks.append('default_wizard_and_advanced_settings_preserved')
@@ -82,13 +82,13 @@ def run(folder):
         view.fields['firmware_source'].clear();guide.go(1)
         with patch.object(W.QMessageBox,'information')as popup,patch.object(window.jobs,'new_job',side_effect=AssertionError('Missing file reached worker')):
             guide.build_button.click()
-            assert popup.call_count==1 and popup.call_args.args[1]=='请选择本地固件'
+            assert popup.call_count==1 and popup.call_args.args[1]=='로컬 펌웨어를 선택하세요'
         assert guide.pending is None
         checks.append('actual_generate_still_prompts_for_missing_local_file')
         with patch.object(view,'launch',return_value=True)as launch:
             guide.driver_button.click();assert launch.call_count==1 and launch.call_args.args[0]=='usb_prepare'
         guide.finished({'action':'usb_prepare'},False)
-        assert '未完成'in guide.driver_status.text()and guide.next.isEnabled()
+        assert '완료되지 않았습니다'in guide.driver_status.text()and guide.next.isEnabled()
         view.fields['firmware_source'].setText(str(source))
         guide.go(1)
         with patch.object(view,'launch',return_value=True)as launch:

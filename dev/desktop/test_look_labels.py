@@ -123,9 +123,9 @@ def test_desktop_compiler_autofill_preserves_manual_icon_and_passes_toggle(monke
         window.fields['compile_icon'].setText('TEST')
         window.fields['compile_name'].setText('Ricoh Positive Film')
         assert window.text('compile_icon')=='TEST'
-        box=next(x for x in dialog.findChildren(W.QCheckBox)if x.text().startswith('附带图标'))
+        box=next(x for x in dialog.findChildren(W.QCheckBox)if x.text().startswith('아이콘 포함'))
         box.setChecked(False);assert not window.fields['compile_icon'].isEnabled()
-        next(x for x in dialog.findChildren(W.QPushButton)if x.text()=='开始生成').click()
+        next(x for x in dialog.findChildren(W.QPushButton)if x.text()=='생성 시작').click()
         return 0
     monkeypatch.setattr(W.QDialog,'exec',inspect)
     try:window.compiler_dialog()

@@ -18,7 +18,7 @@ def test_custom_sound_uses_one_preflight_and_requires_shared_loader(monkeypatch,
             return dict(state='pending_reload')
     args=dict(workspace=str(tmp_path/'job'),sound_target='both')
     if capacity is None:
-        with pytest.raises(ValueError,match='缓冲共享修复'):
+        with pytest.raises(ValueError,match='버퍼 공유 수정'):
             cameraoperations.run('sound_install',args,tmp_path,connection=Channel())
         assert calls==[['info']]
     else:

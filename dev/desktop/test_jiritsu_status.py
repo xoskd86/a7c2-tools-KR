@@ -60,7 +60,7 @@ def test_usb_test_reports_camera_failure_and_stops_once(transport,tmp_path,statu
     camera=Camera([original],clock)
     with pytest.raises(RuntimeError) as caught:usbcheck.run(tmp_path,factory=lambda:camera,clock=clock)
     assert caught.value.__cause__ is original
-    assert '请换线' not in str(caught.value)
+    assert '케이블을 바꾸' not in str(caught.value)
     report=load(tmp_path)
     assert report['failure_kind']==kind and report['jiritsu_status']==hex(status)
     assert report['jiritsu_command']==17 and report['failed_path']==usbcheck.PATHS[0]

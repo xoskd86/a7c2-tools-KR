@@ -46,7 +46,7 @@ def run(folder):
         assert action=='usb_set_version'and args['target_version']=='2.01'
         assert action in jobs.CAMERA_ACTIONS & jobs.POWER_ACTIONS
         labels=' '.join(x.text()for x in view.findChildren(W.QLabel))
-        assert '包头版本仍为 3.10'not in labels
+        assert '헤더 버전이 여전히 3.10'not in labels
         assert reloadguide.PREFLASH_SETTINGS in labels
     finally:view.close()
     assert firmwarefactory.OFFICIAL_VERSION=='2.01'

@@ -42,7 +42,7 @@ class LookEditorTests(unittest.TestCase):
         self.assertFalse(window.look_button.isEnabled())
         row=window.look_editor.add_row();self.assertEqual(row.value(),dict(slot=1,action='restore'))
         self.assertTrue(window.look_button.isEnabled())
-        self.assertIn('自订 2、3、4、5、6',window.look_editor.preserved.text())
+        self.assertIn('커스텀 2, 3, 4, 5, 6',window.look_editor.preserved.text())
 
     def test_target_file_and_name_stay_together_and_duplicates_are_unselectable(self):
         window=self.window();one=window.look_editor.add_row(2);two=window.look_editor.add_row(4)
@@ -102,7 +102,7 @@ class LookEditorTests(unittest.TestCase):
         state.update(failed_during='READING',journal=[],error='USB unavailable before reads')
         write_json(root/'direct.private.json',state);before=(root/'direct.private.json').read_bytes()
         window=self.window();self.assertTrue(window.look_editor.isEnabled())
-        self.assertIn('上次未写入',window.look_button.text())
+        self.assertIn('지난번 미기록',window.look_button.text())
         with patch.object(W.QMessageBox,'question',return_value=W.QMessageBox.Yes),patch('desktopapp.window.QtCore.QProcess'):
             window.look_button.click()
         request=json.loads((window.current_job/'request.private.json').read_text())

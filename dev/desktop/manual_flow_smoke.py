@@ -51,7 +51,7 @@ def run(folder):
         checks.append('sound_labels_switches_and_picker_have_explicit_spacing')
         consent=disclaimer.ConsentDialog()
         try:
-            for phrase in ('本人明确反对收费代刷','制作或售卖激活码','以及捆绑硬件牟利'):
+            for phrase in ('원작자는 유료 대리 플래싱','활성화 코드','하드웨어 끼워팔기'):
                 cursor=consent.summary.document().find(phrase);assert not cursor.isNull()
                 fmt=cursor.charFormat()
                 assert fmt.foreground().color().name()=='#c62828'
@@ -61,8 +61,8 @@ def run(folder):
         finally:consent.close()
         checks.append('entire_commercial_ban_is_large_bold_red')
         notice=reloadguide.sound_notice('sound_audition',dict(phase='temporary_pcm_registered_cold_reload_required_after_test'))
-        assert '取下电池'in notice['text']and'临时音效消失'in notice['text']
-        assert '记录'not in notice['text']and'确认试听正确'not in notice['text']
+        assert '배터리를'in notice['text']and'임시 효과음이 사라지고'in notice['text']
+        assert '기록'not in notice['text']and'미리 듣기 확인'not in notice['text']
         assert not hasattr(view,'direct_verify_args')
         checks.append('audition_popup_explains_battery_restart_without_recording')
         from unittest.mock import Mock
@@ -79,7 +79,7 @@ def run(folder):
                 view.finished(0,QtCore.QProcess.NormalExit)
                 assert view.process is None and view.look_editor.isEnabled()
                 assert view.status_dot.property('state')=='success'
-                if action=='sound_audition':assert '取下电池'in popup.call_args.args[2]
+                if action=='sound_audition':assert '배터리를'in popup.call_args.args[2]
         checks.append('completion_callbacks_have_no_deleted_page_fields')
 
     finally:view.process=None;view.close()

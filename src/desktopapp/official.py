@@ -20,7 +20,7 @@ FILES = ('appFw.so', 'cpapp-b.bin', 'CX89700_ALLLANG.bin')
 
 def load(folder=None):
     if folder is None or str(folder) == 'builtin':
-        raise ValueError('请提供本地原厂恢复来源；软件不再内置原厂恢复字节')
+        raise ValueError('로컬 순정 복구 원본을 지정하세요. 프로그램에는 순정 복구 바이트가 내장되어 있지 않습니다')
     folder = Path(folder or data_root() / 'factory-2.01')
     pointer = folder / 'current.json'
     if pointer.is_file():
@@ -48,7 +48,7 @@ def regions(values,*,identity=None,settings=None):
         for row in rows:
             value=raw[row['offset']:row['offset']+row['bytes']]
             if len(value)!=row['bytes'] or sha256(value).hexdigest()!=row['sha256']:
-                raise ValueError('恢复来源不是可用的原厂区域，请选择官方 2.01 固件；普通当前状态备份不一定可用。')
+                raise ValueError('복구 원본이 유효한 순정 영역이 아닙니다. 공식 2.01 펌웨어를 선택하세요(일반 현재 상태 백업은 사용하지 못할 수 있습니다).')
             row['zlib_base64']=base64.b64encode(zlib.compress(value,9)).decode('ascii')
     for name,spec in result['programs'].items():
         if len(values[name])!=spec['bytes']:raise ValueError('Original program size differs: '+name)
@@ -86,9 +86,9 @@ def local_recovery_source():
     value=json.loads(config.read_text(encoding='utf-8'))
     source=value.get('sony_firmware') if isinstance(value,dict) else None
     if not isinstance(source,str) or not source or not Path(source).is_absolute():
-        raise ValueError('本机恢复来源配置无效，请重新选择官方固件。')
+        raise ValueError('로컬 복구 원본 설정이 올바르지 않습니다. 공식 펌웨어를 다시 선택하세요.')
     path=Path(source).expanduser()
-    if not path.is_file():raise ValueError('本机恢复来源不可用，请接回原厂固件所在磁盘或手动选择文件。')
+    if not path.is_file():raise ValueError('로컬 복구 원본을 사용할 수 없습니다. 공식 펌웨어가 있는 드라이브를 다시 연결하거나 파일을 직접 선택하세요.')
     return str(path)
 
 
@@ -99,7 +99,7 @@ def prepare_restore(arguments):
     backup=arguments.get('backup')
     if not (source or backup or arguments.get('factory')):
         source=local_recovery_source()
-        if source:print('使用本机预设的官方恢复来源；仍按正常流程提取、恢复并读回。',flush=True)
+        if source:print('이 PC에 미리 지정된 공식 복구 원본을 사용합니다. 일반 절차대로 추출·복구·리드백합니다.',flush=True)
     if source:
         cache=prepare(source)['cache'];value=regions(load(cache))
         voice=screenreader.prepare(source)['source'] if arguments.get('restore_voice',True) else None
@@ -109,11 +109,11 @@ def prepare_restore(arguments):
         value=regions(values,identity=manifest['identity'],settings=values['settings-saved.bin'])
         voice=screenreader.restore_source(dict(backup=backup)) if arguments.get('restore_voice',True) else None
         if arguments.get('restore_voice',True) and not voice:
-            raise ValueError('所选备份没有语音包。请选择官方固件、带语音 ZIP 的同机原始备份，或取消勾选“同时恢复语音包”。')
+            raise ValueError('선택한 백업에 음성 팩이 없습니다. 공식 펌웨어 또는 음성 ZIP이 포함된 동일 본체 원본 백업을 선택하거나 "음성 팩 함께 복원" 체크를 해제하세요.')
     elif arguments.get('factory') and arguments['factory']!='builtin':
         value=load_restore(arguments['factory']);voice=None
     else:
-        raise ValueError('一键恢复需要原厂恢复来源。请选择官方 ILCE-7CM2 2.01 BODYDATA.DAT，或可用同机原始备份；安装不要求预先提供。')
+        raise ValueError('원클릭 복구에는 순정 복구 원본이 필요합니다. 공식 ILCE-7CM2 2.01 BODYDATA.DAT 또는 사용 가능한 동일 본체 원본 백업을 선택하세요. 설치 시에는 미리 제공할 필요가 없습니다.')
     folder=data_root()/'recovery-sources'/uuid.uuid4().hex;folder.mkdir(parents=True)
     path=folder/'reference.private.json';write_json(path,value)
     return value,str(path),voice
@@ -124,7 +124,7 @@ def firmware(source):
     """Open a user-supplied official file locally; never download or contact USB."""
     sys.path.insert(0, str(ROOT / 'src/desktopapp/vendor'))
     from fwtool.sony import dat, fdat
-    print('正在解码原厂文件，仅操作电脑文件…', flush=True)
+    print('공식 펌웨어 파일을 디코딩하는 중입니다(PC 파일만 처리)…', flush=True)
     with source.open('rb') as stream, tempfile.TemporaryFile() as decoded:
         if stream.read(8) == fdat.fdatHeaderMagic:
             stream.seek(0)
@@ -147,7 +147,7 @@ def firmware(source):
             decoded.write(block)
             count += len(block)
             if time.monotonic() - last >= 5:
-                print('原厂文件已解码 %.0f MiB' % (count / 1048576), flush=True)
+                print('공식 펌웨어 파일 디코딩 진행: %.0f MiB' % (count / 1048576), flush=True)
                 last = time.monotonic()
         decoded.seek(0)
         contents = fdat.readFdat(decoded)

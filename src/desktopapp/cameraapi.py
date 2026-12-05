@@ -11,9 +11,9 @@ from .paths import ROOT
 COMMAND='/usr/bin/a7c2-api'
 
 LOOK_RESTART_MESSAGE = (
-    '外观文件已保存，本次不会立即更新颜色、名称和图标。'
-    '请等读写结束并等存取灯停止，关机并等灯灭，断开 USB／外部供电，'
-    '取下电池至少 1 分钟，再装回开机。开机后确认颜色、名称和图标。'
+    '룩 파일이 저장되었으며, 지금 즉시 색상·이름·아이콘이 바뀌지는 않습니다. '
+    '읽기와 쓰기가 끝나고 액세스 램프가 멈출 때까지 기다린 뒤 전원을 끄고 램프가 꺼지면 USB／외부 전원을 분리하세요. '
+    '배터리를 최소 1분 이상 뺐다가 다시 넣고 전원을 켠 뒤 색상·이름·아이콘을 확인하세요.'
 )
 
 
@@ -59,7 +59,7 @@ def preflight(connection,*,look=False):
     if 'state' not in info:info.update(call(connection,'task'))
     allowed=('idle','active','rolled_back','pending_reload') if look else ('idle','active','rolled_back')
     if info.get('state') not in allowed:
-        raise ValueError('相机任务尚未结束：'+str(info.get('state'))+'；不会重复写入。')
+        raise ValueError('카메라 작업이 아직 끝나지 않았습니다: '+str(info.get('state'))+'. 반복 쓰기하지 않습니다.')
     return info
 
 
@@ -67,9 +67,9 @@ def require_look(info,payload):
     from .iconprotocol import MAGIC
     icon=payload.startswith(MAGIC);offset=16 if icon else 0
     if icon and info.get('menu_icons_protocol')!=2:
-        raise ValueError('请先更新机内 API；未发送精简图标数据。')
+        raise ValueError('먼저 카메라 내 API를 업데이트하세요. 간소화 아이콘 데이터를 전송하지 않았습니다.')
     if payload[offset:offset+8]==b'A7F3LOOK' and (not info.get('native_photo') or info.get('native_look_protocol')!=2):
-        raise ValueError('请先更新机内 API；未发送精简外观数据。')
+        raise ValueError('먼저 카메라 내 API를 업데이트하세요. 간소화 룩 데이터를 전송하지 않았습니다.')
 
 
 def apply_look(connection,slot,source,name=None,*,info=None):
@@ -89,7 +89,7 @@ def call(connection,operation,*arguments,payload=None):
                             live_reload=False,runtime_verified=False,message=LOOK_RESTART_MESSAGE)
         elif operation=='task' and response.get('state')=='active':
             response.update(runtime_verified=False,
-                message='已观察到重启；请在相机中确认颜色、名称和图标，任务状态不代表运行数据已核验。')
+                message='재시작이 감지되었습니다. 카메라에서 색상·이름·아이콘을 확인하세요. 작업 상태만으로 실행 데이터 검증을 뜻하지는 않습니다.')
     return response
 
 

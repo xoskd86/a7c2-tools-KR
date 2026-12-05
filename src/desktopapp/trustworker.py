@@ -35,7 +35,7 @@ def parse(raw,mode,offset,count):
     result=dict(mode=mode,phase=row[3],writes=row[4],offset=row[5],count=row[6],capacity=row[7],
         completed=row[8],status=row[9],euid=row[10],close_status=row[11],sync_status=row[12])
     if result['phase']!=9 or any(result[k] for k in ('status','euid','close_status','sync_status')):
-        raise ValueError('更新器操作未完成，请保留原始结果，不重复执行：'+json.dumps(result))
+        raise ValueError('업데이터 작업이 완료되지 않았습니다. 원본 결과를 보존하고 반복 실행하지 마세요: '+json.dumps(result))
     if (mode in (0,2) and result['completed']!=count) or (mode!=2 and result['writes']):
         raise ValueError('Updater byte count/write outcome differs')
     return result

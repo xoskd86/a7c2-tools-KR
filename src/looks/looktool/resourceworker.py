@@ -48,8 +48,8 @@ def parse(raw,kind,mode):
     magic,version,actual,status,readonly,cleanup,index,changed,progress=struct.unpack_from('<8sII3qIIQ',raw)
     if (magic,version,actual)!=(b'A7RSR001',1,mode) or status or readonly or cleanup:
         if kind=='voice' and mode==0 and status==-84:
-            raise ValueError('语音指南关闭限制尚未按磁盘版本加载。请按提示完整断电重开，再继续资源操作；尚未删除或写回语音文件。')
-        raise ValueError('资源操作未完成：status=%s，readonly=%s，cleanup=%s'%(status,readonly,cleanup))
+            raise ValueError('음성 가이드 끄기 제한이 디스크 버전대로 아직 로드되지 않았습니다. 안내에 따라 전원을 완전히 껐다 켠 뒤 리소스 작업을 계속하세요(음성 파일 미삭제/미기록).')
+        raise ValueError('리소스 작업 미완료: status=%s, readonly=%s, cleanup=%s'%(status,readonly,cleanup))
     if index>=count:raise ValueError('Resource result index differs')
     lists=[]
     for start in (56,56+count*INFO.size):
@@ -151,7 +151,7 @@ class Resources:
                     result=self.call(writer,2,i,offset,len(data),digest.digest())
                     if result['progress_bytes']!=offset+len(data):raise ValueError('Voice chunk progress differs')
                     self.camera.temp_remove('resource.chunk');digest.update(data);offset+=len(data)
-                    print('资源文件写回：%s %.1f / %.1f MiB'%(name,offset/1048576,target['bytes']/1048576),flush=True)
+                    print('리소스 파일 기록 중: %s %.1f / %.1f MiB'%(name,offset/1048576,target['bytes']/1048576),flush=True)
                 if offset!=target['bytes'] or digest.hexdigest()!=target['sha256']:raise ValueError('Voice source changed during restore')
             self.call(writer,3,i)
             actual=self.camera.read(self.directory+'/'+name)

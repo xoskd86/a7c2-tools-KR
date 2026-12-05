@@ -109,7 +109,7 @@ def test_ssh_sends_exact_current_volume_payload_once(tmp_path,selection):
 
 def test_missing_conversion_is_rejected_before_ssh_connection(tmp_path):
     with patch.object(sshupdates,'Connection') as connection:
-        with pytest.raises(ValueError,match='导入'):
+        with pytest.raises(ValueError,match='가져와 변환'):
             worker.run('ssh_sound_custom',dict(workspace=str(tmp_path/'update'),sound_workspace=str(tmp_path/'sound'),
                 selection='both',bind_ip='192.168.1.2',power_confirmed=True),tmp_path/'job')
     connection.assert_not_called()

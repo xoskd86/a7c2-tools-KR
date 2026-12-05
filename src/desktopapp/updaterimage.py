@@ -102,7 +102,7 @@ def compress_exact(data,size):
                 decoder=zlib.decompressobj();actual=decoder.decompress(packed)+decoder.flush()
                 if actual!=data or not decoder.eof or decoder.unused_data:raise ValueError('Updater fragment roundtrip differs')
                 return packed
-    raise ValueError('更新器压缩块无法保留原分配长度，本次未生成安装镜像。')
+    raise ValueError('업데이터 압축 블록이 원래 할당 길이를 유지하지 못해 이번에는 설치 이미지를 생성하지 않았습니다.')
 
 
 def build(original,public):

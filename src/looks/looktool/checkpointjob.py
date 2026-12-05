@@ -173,7 +173,7 @@ class Rollback:
                 from . import voicelock
                 if voicelock.active(current['appFw.so']) and not voicelock.active(target['appFw.so']):
                     if not voice_source:
-                        raise ValueError('此备份会解除语音关闭限制。请提供官方 2.01 文件或该备份附带的语音 ZIP，先补回资源；本次尚未写入程序。')
+                        raise ValueError('이 백업은 음성 끄기 제한을 해제합니다. 공식 2.01 파일이나 이 백업에 포함된 음성 ZIP을 제공해 리소스를 먼저 복원하세요. 이번에는 프로그램에 쓰지 않았습니다.')
                     from .resourceworker import restore_voice
                     from .verticalresources import release
                     target_vertical=camera.records(target['settings-ram.bin'])[0].get(0x02cf1906)

@@ -68,7 +68,7 @@ def upgrade_windows():
 
 
 def target(value):
-    if value not in TARGETS:raise ValueError('选择只修改机械、只修改电子或两者都修改')
+    if value not in TARGETS:raise ValueError('기계식만, 전자식만 또는 둘 다 중 하나를 선택하세요')
     return value
 
 
@@ -142,7 +142,7 @@ def configuration(csv,payload,selection,*,installed=False,reserved_names=(),init
     # Caller verifies hook revision before publishing the merged configuration.
     used={v['name'] for v in rows.values()}|set(reserved_names)
     filename=next((name for name in FILES if name not in used),None)
-    if filename is None:raise ValueError('相机仍加载着旧声音，暂无空闲音频位置；请先按上次写入提示断电重开并核对，不覆盖在用文件。')
+    if filename is None:raise ValueError('카메라에 이전 소리가 아직 로드되어 있어 빈 오디오 슬롯이 없습니다. 지난 쓰기 안내에 따라 전원을 완전히 껐다 켜고 확인하세요(사용 중인 파일은 덮어쓰지 않음).')
     audio=payload+(bytes(64) if selection in ('mechanical','both') else b'')
     if selection in ('mechanical','both'):
         for kind in MECHANICAL_MAIN:rows[kind]=dict(name=filename,size=len(payload),offset=0)

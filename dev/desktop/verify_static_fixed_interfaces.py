@@ -155,7 +155,7 @@ def main(a):
         for n, data in expected_images.items():
             assert actual.get('/usr/share/app/'+n, current['images/'+n]) == data
         assert state['reload_required'] and state['look_storage'] == 'cp-fixed-v1'
-        rejected(lambda: sshupdates.compile_look(a.baseline, [dict(slot=1,action='restore')], a.output/'forbidden-reset'), '重新生成固件')
+        rejected(lambda: sshupdates.compile_look(a.baseline, [dict(slot=1,action='restore')], a.output/'forbidden-reset'), '펌웨어를 다시 생성')
         passed('SSH-six-source-names-icons-order', names=len(names), icon_banks=4, CP_last=True)
         report['status'] = 'PASSED';save()
     except BaseException:

@@ -20,13 +20,13 @@ def run(action, args, job):
     folder = Path(args['workspace']).resolve()
     if action == 'ssh_prepare':
         if not args.get('client_key'):
-            raise ValueError('请选择电脑端 Ed25519 公钥（.pub）')
+            raise ValueError('PC 측 Ed25519 공개키(.pub)를 선택하세요')
         result = module.prepare(args.get('artifacts') or ROOT / 'desktop-assets/ssh', None,
                                 args['client_key'], args['bind_ip'], folder,
                                 listen_all=bool(args.get('listen_all')))
     elif action == 'ssh_verify_login':
         if not args.get('client_private'):
-            raise ValueError('请选择与准备时公钥配对的电脑端 SSH 私钥；私钥只留在电脑')
+            raise ValueError('준비 시 사용한 공개키와 짝을 이루는 PC 측 SSH 개인키를 선택하세요. 개인키는 PC에만 남습니다')
         result = module.verify_login(folder, args['client_private'])
     elif action in ('ssh_start', 'ssh_status', 'ssh_stop'):
         result = module.run_device(folder, action.removeprefix('ssh_'))
@@ -40,11 +40,11 @@ def run(action, args, job):
                     persistent_startup=False, ssh_login_verified=result.get('ssh_login_verified', False),
                     camera_ip=result['camera_ip'], port=2222)
     response['message'] = {
-        'ssh_prepare': '临时 SSH 已离线准备。接回 USB 后点“启动临时 SSH”；本步骤未访问相机。',
-        'ssh_start': '临时 SSH 监听已核对。保持相机开机，拔 USB 并连接 Wi-Fi，再点“核对 SSH 登录”。',
-        'ssh_status': 'USB 查询已完成；监听状态见日志。本步骤不重复启动 SSH。',
-        'ssh_stop': '停止结果见日志；只有 STOPPED 表示监听消失已核对。',
-        'ssh_verify_login': 'SSH 公钥登录、root 身份及相同开机身份已核对。',
+        'ssh_prepare': '임시 SSH가 오프라인으로 준비되었습니다. USB를 다시 연결한 뒤 임시 SSH를 시작하세요(이 단계에서는 카메라에 접근하지 않음).',
+        'ssh_start': '임시 SSH 리스닝이 확인되었습니다. 카메라 전원을 켠 상태로 USB를 뽑고 Wi-Fi에 연결한 뒤 SSH 로그인을 확인하세요.',
+        'ssh_status': 'USB 조회가 완료되었습니다. 리스닝 상태는 로그를 확인하세요(이 단계에서는 SSH를 중복 시작하지 않음).',
+        'ssh_stop': '중지 결과는 로그를 확인하세요. STOPPED가 표시된 경우에만 리스닝 종료가 확인된 것입니다.',
+        'ssh_verify_login': 'SSH 공개키 로그인, root 권한 및 동일 부팅 ID 확인이 완료되었습니다.',
     }[action]
     print(response['message'], flush=True)
     return response

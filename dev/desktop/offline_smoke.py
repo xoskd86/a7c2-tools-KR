@@ -243,11 +243,11 @@ def run():
     exiftool=ensure()
     exif_result=subprocess.run([exiftool,'-ver'],capture_output=True,text=True,timeout=30)
     assert exif_result.returncode==0, exif_result.stderr
-    assert '请检查所连接的设备' in connectionguide.TEXT and '正常现象' in connectionguide.TEXT
+    assert '연결된 장치를 확인하십시오' in connectionguide.TEXT and '정상입니다' in connectionguide.TEXT
     audition=dict(phase='temporary_pcm_registered_cold_reload_required_after_test')
     assert not reloadguide.required('sound_audition',audition)
-    assert '保持相机开机' in reloadguide.sound_notice('sound_audition',audition)['text']
-    assert '试听是可选步骤' in reloadguide.sound_notice('sound_install',dict(phase='sound_conversion_required'))['text']
+    assert '카메라 전원을 켠 상태로' in reloadguide.sound_notice('sound_audition',audition)['text']
+    assert '미리 듣기는 선택 사항입니다' in reloadguide.sound_notice('sound_install',dict(phase='sound_conversion_required'))['text']
     from keystone import Ks, KS_ARCH_ARM, KS_MODE_THUMB
     from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB
     instruction=bytes(Ks(KS_ARCH_ARM,KS_MODE_THUMB).asm('bx lr')[0])
@@ -340,7 +340,7 @@ def run():
     importlib.import_module('desktopapp.vertical_native')
     from desktopapp.disclaimer import terms_text
     assert 'DMCA' in terms_text() and 'LICENSE' in terms_text()
-    assert '不撤回' not in terms_text() and '从未授权任何人' in terms_text()
+    assert 'not retroactively revoked' in terms_text() and 'never authorized anyone' in terms_text()
     from verticaltool import imagebank, portraitbank, portraitworker
     import struct
     with tempfile.TemporaryDirectory(prefix='a7c2-portrait-smoke-') as temporary:

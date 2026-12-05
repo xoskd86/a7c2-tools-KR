@@ -18,9 +18,9 @@ def supersede_temporary(camera, folder, record):
     """
     names=namespace()
     if camera.temp_read('libJit.so',True) is not None:
-        raise ValueError('相机执行插件仍存在，尚不能确认执行入口空闲；本次操作没有开始，请等待当前操作结束')
+        raise ValueError('카메라 실행 플러그인이 아직 남아 있어 실행 진입점이 비어 있는지 확인할 수 없습니다. 이번 작업은 시작하지 않았으니 현재 작업이 끝나기를 기다려 주세요')
     if camera.read('/etc/ld.so.preload',True):
-        raise ValueError('相机存在启用中的 preload，尚未覆盖临时工作文件或开始写入')
+        raise ValueError('카메라에 활성화된 preload가 있어 임시 작업 파일을 덮어쓰거나 쓰기를 시작하지 않았습니다')
     actual={name:camera.temp_read(name,True) for name in names}
     actual={name:raw for name,raw in actual.items() if raw is not None}
     if not actual:return 0
@@ -37,10 +37,10 @@ def supersede_temporary(camera, folder, record):
     # Check the whole namespace before deletion. A newly appearing report or
     # loader means it is changing, not merely leftover data.
     if camera.temp_read('libJit.so',True) is not None:
-        raise ValueError('相机执行插件出现，已保存诊断，未覆盖工作文件')
+        raise ValueError('카메라 실행 플러그인이 나타나 진단을 저장했으며 작업 파일은 덮어쓰지 않았습니다')
     for name in names:
         if camera.temp_read(name,True)!=actual.get(name):
-            raise ValueError('相机临时状态仍在变化，已保存诊断，未覆盖工作文件：'+name)
+            raise ValueError('카메라 임시 상태가 아직 변하고 있어 진단을 저장했으며 작업 파일은 덮어쓰지 않았습니다: '+name)
     # Keep reports until last if the connection fails during cleanup.
     for name in sorted(actual,key=lambda value:value.endswith('.result')):
         if camera.temp_read(name,True)!=actual[name]:
@@ -49,6 +49,6 @@ def supersede_temporary(camera, folder, record):
         if camera.temp_read(name,True) is not None:
             raise ValueError('Temporary cleanup incomplete: '+name)
     record('factory_temporary_superseded',files=list(actual),old_operation_replayed=False)
-    print('旧临时工作文件已保存诊断并清理；重新读取相机现况，直接生成本次操作计划，不重放旧任务。',flush=True)
+    print('이전 임시 작업 파일의 진단을 저장하고 정리했습니다. 카메라 현재 상태를 다시 읽어 이전 작업을 재실행하지 않고 이번 작업 계획을 바로 생성합니다.',flush=True)
     return len(actual)
 

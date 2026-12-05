@@ -44,9 +44,10 @@ def make_windows_zip(output):
         dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,dest)
     shutil.copyfile(ROOT/'README.md',output/'A7C2Tools/README.md')
     shutil.copyfile(ROOT/'README.zh-CN.md',output/'A7C2Tools/README.zh-CN.md')
+    shutil.copyfile(ROOT/'README.ko.md',output/'A7C2Tools/README.ko.md')
     shutil.copyfile(ROOT/'LICENSE',output/'A7C2Tools/LICENSE')
     (bundle/'_internal').mkdir(exist_ok=True)
-    for name in ('README.md','README.zh-CN.md'):
+    for name in ('README.md','README.zh-CN.md','README.ko.md'):
         shutil.copyfile(ROOT/name,bundle/'_internal'/name)
     version={}
     exec((ROOT/'src/desktopapp/__init__.py').read_text(encoding='utf-8'),version)
@@ -69,7 +70,7 @@ def make_windows_zip(output):
             relative=source.relative_to(output/'A7C2Tools')
             # Users may save diagnostic ZIPs beside the executable. Never
             # redistribute those local files in the next development bundle.
-            if relative.parts[0] not in ('A7C2Tools.exe','_internal','README.md','README.zh-CN.md','LICENSE','VERSION.txt','Looks'):continue
+            if relative.parts[0] not in ('A7C2Tools.exe','_internal','README.md','README.zh-CN.md','README.ko.md','LICENSE','VERSION.txt','Looks'):continue
             if relative.parts[:3]==('_internal','desktop-assets','profile-library-v1'):continue
             if relative.parts[:3]==('_internal','desktop-assets','creative-look-library-v2'):continue
             if relative.parts[:3]==('_internal','desktop-assets','presets'):continue

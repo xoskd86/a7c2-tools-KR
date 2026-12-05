@@ -126,15 +126,15 @@ class Stage:
 
     def finish_readonly(self):
         if self.aliases.get('readonly'):
-            raise ValueError('竖屏资源处理已结束，仍需冷重开恢复 /usr 只读状态；不标记加载成功')
+            raise ValueError('세로 리소스 처리는 끝났지만 /usr 읽기 전용 상태 복구를 위해 콜드 리로드가 필요하므로 로드 성공으로 표시하지 않습니다')
         wanted = b'\0' if self.enabled else b'\1'
         for memory in (False, True):
             if self.camera.records(self.camera.snapshot(memory))[0][SETTING].data != wanted:
                 raise ValueError('Reloaded vertical saved/live switch differs')
         if self.before['value'] != wanted[0] or self.aliases['prior'] != (7 if self.enabled else 0):
-            raise ValueError('竖屏保存值已读取，但开机运行状态／资源尚不符合目标；不以 RAM 临时开启代替持久化验证')
+            raise ValueError('세로 표시 저장값은 읽혔지만 부팅 실행 상태／리소스가 목표와 일치하지 않습니다. RAM 임시 활성화로 영구 검증을 대신하지 않습니다')
         if not self.enabled:
             from .portraitjob import remove_for_vertical_stage
             result=remove_for_vertical_stage(self.camera,self.owner,self.originals)
             if result and (result.get('readonly_deferred_busy') or result.get('cleanup',{}).get('readonly_deferred_busy')):
-                raise ValueError('线框资源已清理，但只读挂载仍忙；完整断电后再核对恢复')
+                raise ValueError('프레임 선 리소스는 정리되었지만 읽기 전용 마운트가 사용 중입니다. 전원을 완전히 차단한 뒤 복구를 다시 확인하세요')

@@ -34,14 +34,14 @@ class FirmwareCustomSound(unittest.TestCase):
     def test_missing_audio_leaves_existing_output(self):
         with tempfile.TemporaryDirectory()as directory:
             root=Path(directory);(root/'BODYDATA.DAT').write_bytes(b'previous output')
-            with self.assertRaisesRegex(ValueError,'声音文件'):
+            with self.assertRaisesRegex(ValueError,'셔터음 파일'):
                 firmwarefeatures.options(dict(sound=True,custom_sound=dict(source=str(root/'missing.wav'))))
             self.assertEqual((root/'BODYDATA.DAT').read_bytes(),b'previous output')
 
     def test_source_in_output_is_preserved(self):
         with tempfile.TemporaryDirectory()as directory:
             root=Path(directory);source=root/'custom-sound/input.wav';source.parent.mkdir();source.write_bytes(b'input')
-            with self.assertRaisesRegex(ValueError,'来源文件'):firmwarelocal.prepare_output(root,inputs=(source,))
+            with self.assertRaisesRegex(ValueError,'원본 파일'):firmwarelocal.prepare_output(root,inputs=(source,))
             self.assertEqual(source.read_bytes(),b'input')
 
 

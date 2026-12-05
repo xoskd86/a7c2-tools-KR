@@ -4,6 +4,12 @@
 
 Fixed a known custom-look bug.
 
+### Korean fork (`xoskd86/a7c2-tools-KR`) sync onto 3.11
+
+- Rebased Korean localization cleanly onto upstream `v3.11`, covering the desktop UI, installation guide, dialogs, runtime/worker/shutter-sound/vertical logs, `dev/desktop/look-icon-generator.html`, `README.ko.md`, `.github/README.md`, Korean font fallbacks, and packaging metadata for `README.ko.md`.
+- Camera bytes, protocols, offsets, manifests, and safety checks remain identical to upstream `v3.11`; the fork's earlier November 11 driverless-`0336` workaround is superseded natively by upstream `v3.10`/`v3.11`.
+- Offline tests, publication checks, and offscreen GUI smoke checks only; no physical camera testing or release packaging was performed in this step.
+
 ## 3.10 stable release · Changes since 3.0.3 (2026-11-24)
 
 - Add local firmware generation, First Trust and pre-flash settings using official 2.01 input. Windows needs no WSL; macOS skips driver installation. Builds use the selected output directory and replace matching build files.

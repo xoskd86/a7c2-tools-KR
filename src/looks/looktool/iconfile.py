@@ -43,10 +43,10 @@ def from_png(path):
     """Import a glyph mask. Artwork is resized by the author, never silently."""
     from PIL import Image
     path=Path(path)
-    if not 0<path.stat().st_size<=MAX_PNG:raise ValueError('图标 PNG 不能超过 16 KiB')
+    if not 0<path.stat().st_size<=MAX_PNG:raise ValueError('아이콘 PNG는 16 KiB를 초과할 수 없습니다')
     with Image.open(path) as image:
         if image.format!='PNG' or image.size!=SIZE or getattr(image,'n_frames',1)!=1:
-            raise ValueError('请选择 26×19 像素的透明或黑白 PNG；请先明确调整尺寸')
+            raise ValueError('26×19 픽셀 투명 또는 흑백 PNG를 선택하세요. 먼저 크기를 정확히 조정하세요')
         alpha=image.getchannel('A') if 'A' in image.getbands() else None
         pixels=(alpha if alpha is not None and alpha.getextrema()!=(255,255) else image.convert('L')).tobytes()
     return from_mask(pixels,label=path.stem[:32])
@@ -55,7 +55,7 @@ def from_png(path):
 def from_text(text,*,font=None):
     from PIL import Image,ImageDraw,ImageFont
     if not isinstance(text,str) or not 1<=len(text)<=MAX_TEXT or any(not (c.isalnum() or c in '+-') for c in text):
-        raise ValueError('图标缩写使用 1–4 个字母、数字或汉字')
+        raise ValueError('아이콘 약어는 영문·숫자·한글 1–4자여야 합니다')
     candidates=[font] if font else ['C:/Windows/Fonts/arialnb.ttf','C:/Windows/Fonts/arialn.ttf','C:/Windows/Fonts/msyh.ttc',
         '/System/Library/Fonts/Supplemental/Arial Narrow.ttf','/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf']
     chosen=None
@@ -68,7 +68,7 @@ def from_text(text,*,font=None):
                 if any((face.getmask(c).size,bytes(face.getmask(c)))==signature for c in text):break
                 chosen=(face,box);break
         if chosen:break
-    if chosen is None:raise ValueError('本机字体不能绘制此缩写；可改用 PNG 图标')
+    if chosen is None:raise ValueError('이 PC의 글꼴로 해당 약어를 그릴 수 없습니다. PNG 아이콘을 대신 사용하세요')
     face,box=chosen;canvas=Image.new('L',(104,76))
     glyph=Image.new('L',(box[2]-box[0],box[3]-box[1]))
     ImageDraw.Draw(glyph).text((-box[0],-box[1]),text,font=face,fill=255)
@@ -79,7 +79,7 @@ def from_text(text,*,font=None):
 
 def reject_device_import(document):
     if document.get('menu_icon') is not None:
-        raise ValueError('此调用路径尚未支持菜单图标（USB 直接导入未接入）；请使用已更新的机内图标 API 或在生成固件时内嵌，未开始连接相机')
+        raise ValueError('이 호출 경로는 메뉴 아이콘을 아직 지원하지 않습니다(USB 직접 가져오기 미지원). 업데이트된 카메라 내 아이콘 API나 펌웨어 생성 시 내장 방식을 사용하세요(카메라 미연결)')
 
 
 def save_copy(source,destination,icon,*,name=None):
@@ -88,7 +88,7 @@ def save_copy(source,destination,icon,*,name=None):
     document=lookfile.read(source)
     if name is not None:
         if not isinstance(name,str) or not 1<=len(name.encode('utf-8'))<=63 or any(ord(c)<32 for c in name):
-            raise ValueError('外观名称使用 1–63 字节的完整名称')
+            raise ValueError('룩 이름은 1–63바이트 전체 이름을 사용하세요')
         document['name']=name
     if icon is None:document.pop('menu_icon',None)
     else:document['menu_icon']=icon

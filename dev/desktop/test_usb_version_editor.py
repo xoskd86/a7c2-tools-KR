@@ -50,12 +50,12 @@ def test_version_action_routes_and_ui_preserves_requested_target(tmp_path,monkey
         action,args=launch.call_args.args
         assert action=='usb_set_version'and args['target_version']=='2.01'
         notes=' '.join(x.text()for x in view.findChildren(W.QLabel))
-        assert '包头版本仍为 3.10'not in notes
+        assert '패키지 헤더 버전은 여전히 3.10'not in notes
     finally:view.close()
 
 
 def test_preflash_notice_does_not_order_cold_restart_before_card_update():
     guide=reloadguide.text(mode='trust_install')
     assert reloadguide.PREFLASH_SETTINGS in guide and reloadguide.STEPS not in guide
-    assert '重新写入配置后再立即卡刷'in guide
+    assert '설정을 다시 기록한 뒤 즉시 카드 업데이트'in guide
     assert not reloadguide.required('firmware_settings_install',{'phase':'SETTINGS_PREPARED_FOR_CARD'})

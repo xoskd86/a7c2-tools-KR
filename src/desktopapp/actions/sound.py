@@ -13,7 +13,7 @@ def run(action,args):
         from sound_cli import import_audio
         duration=float(args.get('duration',.08));frequency=float(args.get('frequency',880))
         if not math.isfinite(duration) or not .01<=duration<=2 or frequency not in (660,880):
-            raise ValueError('请选择示例音效和 0.01–2 秒的长度。')
+            raise ValueError('예시 효과음과 0.01–2초 길이를 선택하세요.')
         root=Path(args['workspace']);root.mkdir(parents=True,exist_ok=True)
         source=root/('generated-'+uuid.uuid4().hex+'.private.wav')
         count=round(duration*24000)
@@ -73,5 +73,5 @@ def converted_file(workspace,name='custom-native.private.bin'):
         state=json.loads((root/'sound.private.json').read_text(encoding='utf-8'))
     folder=selected_conversion(root,state)
     if not folder or not (Path(folder)/name).is_file():
-        raise ValueError('请先导入并转换片段。')
+        raise ValueError('먼저 구간을 가져와 변환하세요.')
     return Path(folder)/name

@@ -62,9 +62,9 @@ def trust_restore_summary(root,source):
     paths=(root/'original-updater.private.img',Path(source)/'candidate-updater.private.img',
            root/'current-updater.private.img')
     if not all(p.is_file() for p in paths):
-        return dict(available=False,reason='本地恢复对照镜像不完整；原始文件未放入诊断包。')
+        return dict(available=False,reason='로컬 복구 대조 이미지가 완전하지 않습니다. 원본 파일은 진단 패키지에 포함하지 않았습니다.')
     if any(p.stat().st_size!=updaterimage.PARTITION_BYTES for p in paths):
-        return dict(available=False,reason='本地恢复对照镜像长度不符；原始文件未放入诊断包。')
+        return dict(available=False,reason='로컬 복구 대조 이미지 길이가 일치하지 않습니다. 원본 파일은 진단 패키지에 포함하지 않았습니다.')
     _,report=updaterimage.restore_plan(*(p.read_bytes() for p in paths))
     return dict(available=True,**report)
 

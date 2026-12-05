@@ -23,7 +23,7 @@ def run(action, args, job):
     if action == 'direct_verify' and args.get('workspace'):
         record = Path(args['workspace'])/'direct.private.json'
         if record.is_file() and json.loads(record.read_text(encoding='utf-8')).get('mode') == 'factory_reset':
-            raise ValueError('这是旧 USB 恢复记录，不能继续旧恢复流程。请使用“一键恢复”页的版本准备和卡刷入口。')
+            raise ValueError('이전 USB 복구 기록이므로 기존 복구 절차를 계속할 수 없습니다. "원클릭 복구" 페이지의 버전 준비 및 카드 업데이트 기능을 사용하세요.')
     from .jobs import POWER_ACTIONS
     if action in POWER_ACTIONS:
         from looktool.power import require_power

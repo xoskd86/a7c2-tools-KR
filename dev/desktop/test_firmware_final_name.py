@@ -7,7 +7,7 @@ from desktopapp import firmwarelocal,firmwaresign
 def test_official_bodydata_input_is_not_overwritten_or_deleted(tmp_path):
     source=tmp_path/'BODYDATA.DAT';source.write_bytes(b'official input')
     (tmp_path/'build.private.json').write_text('previous evidence')
-    with pytest.raises(ValueError,match='来源文件'):
+    with pytest.raises(ValueError,match='원본 파일'):
         firmwarelocal.prepare_output(tmp_path,inputs=(source,))
     assert source.read_bytes()==b'official input'
     assert (tmp_path/'build.private.json').read_text()=='previous evidence'
@@ -75,6 +75,6 @@ def test_cleanup_checks_all_targets_before_removal(tmp_path,monkeypatch):
         if path==out/'overlays':return tmp_path/'outside'
         return original(path,*args,**kwargs)
     monkeypatch.setattr(Path,'resolve',resolve)
-    with pytest.raises(ValueError,match='清理目录'):
+    with pytest.raises(ValueError,match='정리 폴더'):
         firmwarelocal.finish_output(out,dict(signed=True),tmp_path/'job')
     assert (out/'original.FDAT.private.bin').read_bytes()==b'keep'

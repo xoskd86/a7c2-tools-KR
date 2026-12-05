@@ -2,7 +2,7 @@
 
 # 索尼云创 · A7C II Tools
 
-[English](README.md) · **简体中文**
+[English](README.md) · **简体中文** · [한국어](README.ko.md)
 
 适用于 **Sony A7C II（ILCE-7CM2）** 的桌面工具：生成卡刷固件，配置 FL2／FL3、自定义创意外观、机械／电子快门声音和竖屏显示。
 

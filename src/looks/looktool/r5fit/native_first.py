@@ -290,5 +290,5 @@ def fit(target,output,*,evaluations=2000,starts=12,threads=3,previous=None,calib
     (output/'grid.payload').write_bytes(pack(chosen['grid']))
     np.savez_compressed(output/'prediction.npz',prediction=prediction,target=target,baseline=chosen['base'],split=split)
     save(output/'complete.json',report)
-    tracker.update(round=tracker.value['total_rounds'],stage='训练完成',state='done')
+    tracker.update(round=tracker.value['total_rounds'],stage='피팅 완료',state='done')
     return native,pack(chosen['grid']),report

@@ -35,7 +35,7 @@ def test_native_display_resize_preserves_registration_arrays_and_other_settings(
                              (0,0x02cf0cd0,SimpleNamespace(data=b'\1',attr=0x60)),
                              (1,0x02a40001,SimpleNamespace(data=b'changed calibration',attr=8))):
         changed=deepcopy(after);changed[chip][other]=value
-        with pytest.raises(ValueError,match='額外設定變動'):
+        with pytest.raises(ValueError,match='추가 설정 변경|額外設定變動'):
             core.verify_preservation(before,changed,{})
 
 
@@ -48,12 +48,12 @@ def test_other_fields_and_altered_focus_layouts_are_still_rejected(core,fault):
     if fault=='short':a.data=b'\1';b.data=b'\2'
     if fault=='long':a.data=bytes(8);b.data=b'\1'+bytes(7)
     before=[{},{}];after=[{},{}];before[chip][key]=a;after[chip][key]=b
-    with pytest.raises(ValueError,match='額外設定變動'):
+    with pytest.raises(ValueError,match='추가 설정 변경|額外設定變動'):
         core.verify_preservation(before,after,{})
 
 
 def test_explicit_target_readback_takes_precedence_over_native_resize(core):
     key=FOCUS_KEYS[0];before=[{key:prop(230)},{}];after=[{key:prop(173)},{}]
     core.verify_preservation(before,after,{(0,key):struct.pack('<I',173)})
-    with pytest.raises(ValueError,match='目標設定讀回不符'):
+    with pytest.raises(ValueError,match='대상 설정 리드백이 일치하지 않습니다|目標設定讀回不符'):
         core.verify_preservation(before,after,{(0,key):struct.pack('<I',230)})

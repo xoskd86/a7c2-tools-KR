@@ -21,7 +21,7 @@ def build(args,job):
         with candidate.open('rb') as stream:
             header=stream.read(fdat.FdatHeader.size);major,minor=version_bytes(OFFICIAL_VERSION)
             if header[0x20:0x22]!=bytes((minor,major)):
-                raise ValueError('恢复包必须使用官方 ILCE-7CM2 2.01 BODYDATA.DAT')
+                raise ValueError('복구 패키지는 공식 ILCE-7CM2 2.01 BODYDATA.DAT를 사용해야 합니다')
         with original.open('rb') as a,candidate.open('rb') as b:
             a.seek(fdat.FdatHeader.size);b.seek(fdat.FdatHeader.size)
             while data:=a.read(65536):

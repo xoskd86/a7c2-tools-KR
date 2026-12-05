@@ -17,7 +17,7 @@ def run(folder):
         view.timer.stop()
         assert not hasattr(view,'sound_preset')
         assert view.findChild(W.QPushButton,'action_sound_generate')is None
-        assert '生成'not in view.sound_preview_status.text()
+        assert '생성'not in view.sound_preview_status.text()
         assert view.findChild(W.QPushButton,'action_sound_import')
         assert len(view.findChildren(W.QPushButton,'action_sound_volume'))==3
         with patch.object(view,'launch')as launch:

@@ -38,10 +38,10 @@ class Connection:
         self.camera.link.jiritsu(16,b'\0\xff\0'+data)
 
     def _collect(self,raw):
-        if len(raw)!=8:raise RuntimeError('USB API 结果尚未完整保存；不会重发。')
+        if len(raw)!=8:raise RuntimeError('USB API 결과가 아직 완전히 저장되지 않았습니다. 재전송하지 않습니다.')
         code=struct.unpack('<q',raw)[0]
         output=self._read('a7c2.api.stdout',True)
-        if output is None:raise RuntimeError('机内 API 未启动；请使用含机内 API 的 3.10 固件。')
+        if output is None:raise RuntimeError('카메라 내 API가 실행되지 않았습니다. 카메라 내 API가 포함된 3.10 이상 펌웨어를 사용하세요.')
         response=json.loads(output.decode('utf-8'))
         if not isinstance(response,dict) or code not in (0,256) or (code and response.get('state')!='failed'):
             raise RuntimeError('Camera API result is incomplete; preserve logs')
@@ -68,10 +68,10 @@ class Connection:
         if old is not None:
             previous=self._collect(old)
             if arguments[0] not in ('info','task'):
-                raise RuntimeError('已收取上次相机 API 结果；本次没有重复写入，请重新选择操作。')
+                raise RuntimeError('지난 카메라 API 결과를 회수했습니다. 이번에는 중복 쓰기하지 않았으니 작업을 다시 선택하세요.')
         for name in NAMES:
             if self._read(name,True) is not None:
-                raise RuntimeError('上次 USB API 结果尚未处理；保留现场，不重复写入。')
+                raise RuntimeError('지난 USB API 결과가 아직 처리되지 않았습니다. 현 상태를 보존하고 반복 쓰기하지 않습니다.')
         if self.camera.read('/etc/ld.so.preload',True):raise ValueError('Existing camera loader needs review')
         try:
             self._write('a7c2.api.request',request)
@@ -81,7 +81,7 @@ class Connection:
             while True:
                 raw=self._read('a7c2.api.result',True)
                 if raw is not None and len(raw)==8:break
-                if time.monotonic()>=deadline:raise TimeoutError('相机 API 结果待确认；没有重发或结束任务。')
+                if time.monotonic()>=deadline:raise TimeoutError('카메라 API 결과 확인을 기다리는 중 시간 초과가 발생했습니다. 작업을 재전송하거나 강제 종료하지 않았습니다.')
                 time.sleep(.15)
             return self._collect(raw)
         except BaseException:

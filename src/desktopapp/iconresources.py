@@ -9,7 +9,7 @@ def replace(files, icons):
     if not icons:
         return dict(files)
     if any(name not in files for name in NAMES):
-        raise ValueError('本地基线缺少横竖图标资源；请使用新版固件构建的完整 baseline')
+        raise ValueError('로컬 기준선에 가로·세로 아이콘 리소스가 누락되었습니다. 새 버전 펌웨어로 빌드한 완전한 baseline을 사용하세요')
     result = dict(files)
     for index,name in enumerate(NAMES):
         result[name]=menuicons.replace(files[name],icons,group=index%2,all_views=True)[0]

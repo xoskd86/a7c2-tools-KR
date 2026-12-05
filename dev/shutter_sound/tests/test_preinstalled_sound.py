@@ -58,7 +58,7 @@ def test_only_complete_readonly_preparation_failure_releases_its_binding(tmp_pat
     sound_cli.save(root,state)
     if retired:sound_cli.require_idle(state,root)
     else:
-        with pytest.raises(ValueError,match='结果还没确认'):sound_cli.require_idle(state,root)
+        with pytest.raises(ValueError,match='결과가 아직 확인되지 않았으므로'):sound_cli.require_idle(state,root)
     assert (state['pending'] is None)==retired
     assert (old/'job.private.json').read_text()==original
     assert state['boot_job']=='previous-successful-boot-job'

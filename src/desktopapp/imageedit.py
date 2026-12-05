@@ -25,8 +25,8 @@ def check_environment():
     programs={name:folder/(name+('.exe' if sys.platform=='win32' else '')) for name in ('debugfs','e2fsck')}
     if any(not path.is_file() for path in programs.values()):
         if sys.platform=='darwin':
-            raise ValueError('macOS 镜像工具缺失，请使用完整的最新版 App。无需另外安装 Python 或 Homebrew。')
-        raise ValueError('Windows 镜像工具缺失，请完整解压最新版工具包后重试。无需安装 Linux 环境。')
+            raise ValueError('macOS 이미지 도구가 누락되었습니다. 완전한 최신 버전 앱을 사용하세요(Python이나 Homebrew 별도 설치 불필요).')
+        raise ValueError('Windows 이미지 도구가 누락되었습니다. 최신 패키지를 완전히 압축 해제한 뒤 다시 시도하세요(Linux 환경 설치 불필요).')
     return programs
 
 
@@ -94,13 +94,13 @@ def edit_images(originals,files,output):
             if sys.platform not in ('win32','darwin') and getattr(sys,'frozen',False):
                 python=shutil.which('python3')
                 if not python or not shutil.which('debugfs') or not shutil.which('e2fsck'):
-                    raise ValueError('当前平台需要本地 Python3 与 e2fsprogs 镜像工具。')
+                    raise ValueError('현재 플랫폼에서는 로컬 Python3와 e2fsprogs 이미지 도구가 필요합니다.')
                 command=[python,str(helper),str(plan)]
             if sys.platform not in ('win32','darwin'):
                 done=subprocess.run(command,capture_output=True,timeout=300)
                 stdout,stderr=decode_output(done.stdout),decode_output(done.stderr)
                 logfile.write_text(stdout+'\n'+stderr,encoding='utf-8')
-                if done.returncode:raise ValueError('离线镜像编辑失败：'+(stderr or stdout)[-2000:])
+                if done.returncode:raise ValueError('오프라인 이미지 편집 실패: '+(stderr or stdout)[-2000:])
         # Independent reader must find every requested file with exact bytes.
         from .firmwarelocal import tools,stream_bytes
         _,_,ext2,fat=tools()

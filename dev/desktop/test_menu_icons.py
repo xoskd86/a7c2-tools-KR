@@ -140,7 +140,7 @@ def test_main_window_firmware_selection_embeds_icons_and_avoids_preset_conflicts
             window.local_custom_looks.setChecked(True)
             row=window.firmware_look_editor.add_row(6);row.set_file(path)
             assert not window.local_presets.isChecked()
-            assert row.icon_button.isEnabled() and '已嵌入' in row.icon_status.text()
+            assert row.icon_button.isEnabled() and '포함됨' in row.icon_status.text()
             args=window.firmware_args();assert args['looks'][0]['slot']==6 and args['preset_pack'] is None
             window.local_presets.setChecked(True)
             assert window.firmware_look_editor.rows==[row]

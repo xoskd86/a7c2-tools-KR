@@ -31,7 +31,7 @@ def verify(args,job):
             if custom:
                 import targeted_sound
                 rows=targeted_sound.decode(camera.read(boot_trial.PATHS[1],True))
-                if not rows:raise ValueError('当前自定义声音配置不存在，请重新保存或恢复原厂音效。')
+                if not rows:raise ValueError('현재 커스텀 사운드 설정이 없습니다. 다시 저장하거나 순정 효과음을 복원하세요.')
                 for kind,value in rows.items():
                     raw=camera.read(targeted_sound.ROOT+value['name'])
                     size=max(size,value['size'])
@@ -41,9 +41,9 @@ def verify(args,job):
                             descriptor.get('offset')!=value['offset'] or
                             descriptor.get('filename')!=targeted_sound.ROOT+value['name'] or
                             descriptor['filename_prefix']!='/usr' or not descriptor['native_handle']&0x8000):
-                        raise ValueError('当前声音尚未按磁盘配置加载，请按写入后的提示断电重开。')
+                        raise ValueError('현재 소리가 디스크 설정대로 아직 로드되지 않았습니다. 쓰기 후 안내에 따라 전원을 완전히 껐다 켜세요.')
                     if kind==2 and any(raw[value['offset']:value['offset']+value['size']]):
-                        raise ValueError('机械快门关闭段不是静音数据，请保留诊断包。')
+                        raise ValueError('기계식 셔터 종료 구간이 무음 데이터가 아닙니다. 진단 패키지를 보존하세요.')
             elif candidate.sound_state(cp) in ('muted','mechanical_only'):
                 # Finish a current-state sound reset after the original AP loader
                 # has reloaded. No old sound job or audition evidence is required.

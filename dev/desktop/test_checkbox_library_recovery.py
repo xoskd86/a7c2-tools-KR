@@ -92,7 +92,7 @@ def test_unexpected_source_version_does_not_write(tmp_path):
     args=dict(workspace=str(tmp_path/'version'),firmware='2.01',source_version='3.01',
         bind_ip='192.168.1.2',client_private=None,host_public=None,power_confirmed=True)
     with patch.object(sshupdates,'Connection',return_value=connection):
-        with pytest.raises(ValueError,match='不是'):worker.run('ssh_restore_version',args,tmp_path/'job')
+        with pytest.raises(ValueError,match='아닙니다'):worker.run('ssh_restore_version',args,tmp_path/'job')
     assert connection.files['/setting/updater/dat4']==b'\x01\x02'
     assert not connection.commands
 

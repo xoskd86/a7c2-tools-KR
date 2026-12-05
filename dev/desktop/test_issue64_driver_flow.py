@@ -60,7 +60,7 @@ def test_stalled_stop_is_not_exit_proof(clock,monkeypatch,pids,expected):
         assert t._rescue_service() is expected
     assert auth.driver.vendorRequestOut.call_count==1
     dispose.assert_called_once()
-    assert ('已确认' in output.getvalue()) is expected
+    assert ('복귀했음을 확인' in output.getvalue()) is expected
     assert clock[0]<=10
 
 
@@ -85,7 +85,7 @@ def test_driver_preparation_checks_return_after_session_closes(monkeypatch,tmp_p
     monkeypatch.setattr(t,'wait_normal_return',normal)
     if returned:assert drivers.prepare(tmp_path)['normal_returned']
     else:
-        with pytest.raises(drivers.ServiceExitUnconfirmed,match='取下电池'):drivers.prepare(tmp_path)
+        with pytest.raises(drivers.ServiceExitUnconfirmed,match='배터리를 최소 1분'):drivers.prepare(tmp_path)
     assert t.SERVICE_DRIVER_SETUP is None and t.SERVICE_DRIVER_PRESENT is None
 
 
@@ -101,9 +101,9 @@ def test_finished_driver_step_shows_camera_power_cycle(monkeypatch,tmp_path,acti
     view.current_job=job;view.process=Mock()
     with patch.object(W.QMessageBox,'information') as popup:view.finished(0,None)
     assert popup.call_count==1
-    assert '相机断电重开' in popup.call_args.args[1]
-    assert '取下电池至少 1 分钟' in popup.call_args.args[2]
-    assert '抢点' in popup.call_args.args[2]
+    assert '카메라 전원을 완전히 껐다 켜세요' in popup.call_args.args[1]
+    assert '배터리를 최소 1분 이상 분리' in popup.call_args.args[2]
+    assert '서둘러 설치' in popup.call_args.args[2]
     view.close()
 
 
@@ -114,7 +114,7 @@ def test_exit_unconfirmed_does_not_suggest_reinstalling_drivers(monkeypatch,tmp_
     view=window.Window();view.timer.stop()
     job=tmp_path/'job';job.mkdir()
     (job/'status.private.json').write_text(json.dumps(dict(phase='FAILED',action='usb_prepare',
-        error_type='ServiceExitUnconfirmed',error='未确认退出 0336，请断电重开')))
+        error_type='ServiceExitUnconfirmed',error='0336 종료가 확인되지 않았습니다. 전원을 완전히 껐다 켜세요')))
     view.current_job=job;view.process=Mock()
     with patch.object(W.QMessageBox,'warning') as popup:view.finished(2,None)
     popup.assert_called_once()
@@ -124,5 +124,5 @@ def test_exit_unconfirmed_does_not_suggest_reinstalling_drivers(monkeypatch,tmp_
 
 def test_exit_unconfirmed_survives_administrator_process_boundary(tmp_path):
     (tmp_path/'status.private.json').write_text(json.dumps(dict(phase='FAILED',error_type='ServiceExitUnconfirmed',
-        error='驱动已检查，但未回到 0E8A')))
-    with pytest.raises(drivers.ServiceExitUnconfirmed,match='未回到'):drivers.elevated_result(tmp_path,2)
+        error='드라이버는 확인되었지만 0E8A로 복귀하지 않았습니다')))
+    with pytest.raises(drivers.ServiceExitUnconfirmed,match='복귀하지 않았습니다'):drivers.elevated_result(tmp_path,2)

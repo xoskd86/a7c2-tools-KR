@@ -106,7 +106,7 @@ def solve(response, coordinates, target_rgb, *, smooth, bounded=True,
         report['seed_optimizer'] = dict(converged=bool(initial.success),
             status=int(initial.status), iterations=int(initial.nit), message=str(initial.message))
         if initial.status == 0:
-            print('初始拟合达到迭代预算，保留当前近似值继续优化；不会中断转换。', flush=True)
+            print('초기 피팅이 반복 한도에 도달해 현재 근사값을 유지하며 계속 최적화합니다(변환은 중단되지 않음).', flush=True)
     if refine:
         ids, weights = measuredfit.interpolation(field_coordinates)
         cache = {}

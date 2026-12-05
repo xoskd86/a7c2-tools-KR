@@ -34,16 +34,16 @@ def test_reading_link_does_not_accept_or_check_the_parent(app):
     assert not dialog.agreement.isChecked() and dialog.result()==W.QDialog.Rejected
     reader=disclaimer.TermsDialog(dialog)
     text=reader.body.toPlainText()
-    assert all(phrase in text for phrase in ('风险告知','PolyForm Noncommercial','DMCA','同机备份','重大过失','从未授权任何人',
-        '禁止一切商用牟利行为','严禁冒充官方或作者授权'))
-    assert '不撤回' not in text
+    assert all(phrase in text for phrase in ('Risk notice','PolyForm Noncommercial','DMCA','same-body backup','gross negligence','never authorized anyone',
+        'All commercial use and profit-making are prohibited','Do not impersonate Sony or claim author authorization'))
+    assert 'not retroactively revoked' in text
 
 
 def test_long_notice_stays_readable_in_a_small_window(app):
     dialog=disclaimer.ConsentDialog()
     dialog.resize(640,500);dialog.show();app.processEvents()
     text=dialog.summary.toPlainText()
-    assert text.index('可能变砖')<text.index('禁止一切商用牟利行为')
+    assert text.index('벽돌이 될 수 있으며')<text.index('모든 상업적 이용 및 영리 행위 금지')
     bar=dialog.summary.verticalScrollBar()
     assert bar.maximum()>0
     bar.setValue(bar.maximum());app.processEvents()

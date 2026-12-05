@@ -37,7 +37,7 @@ def test_publish_reads_full_preimage_and_committed_bytes_then_requires_new_boot(
     assert result['phase']=='AWAITING_RELOAD'
     assert connection.files['/cp/cpapp-b.bin']==b'new CP'
     assert 'mount -o remount,ro /cp' in connection.commands
-    with pytest.raises(ValueError,match='冷启动'):sshupdates.verify_reload(folder,connection)
+    with pytest.raises(ValueError,match='콜드 부팅'):sshupdates.verify_reload(folder,connection)
     connection.boot='00000000-0000-0000-0000-000000000002'
     result=sshupdates.verify_reload(folder,connection)
     assert result['phase']=='LOADED' and not result['physical_photo_verified']
@@ -48,7 +48,7 @@ def test_preimage_conflict_stops_before_remount_or_upload(tmp_path):
     folder=tmp_path/'update'
     sshupdates.save_package({'/cp/cpapp-b.bin':(b'expected',b'new')},folder,'looks',source_baseline=tmp_path/'baseline')
     connection=Connection({'/cp/cpapp-b.bin':b'another edit'})
-    with pytest.raises(ValueError,match='基线不一致'):sshupdates.apply(folder,connection)
+    with pytest.raises(ValueError,match='기준선과 다릅니다'):sshupdates.apply(folder,connection)
     assert connection.commands==['umask 077; mkdir /tmp_wbshd/a7c2-resource-update.lock']
     assert json.loads((folder/'update.private.json').read_text(encoding='utf-8'))['phase']=='NEEDS_REVIEW'
 
@@ -86,7 +86,7 @@ def test_version_restore_requires_exact_native_version_file_and_is_explicit(tmp_
     connection.boot='00000000-0000-0000-0000-000000000002'
     verified=sshupdates.verify_reload(folder,connection)
     assert verified['phase']=='LOADED' and not verified['physical_official_upgrade_verified']
-    with pytest.raises(ValueError,match='当前更新器版本不是'):
+    with pytest.raises(ValueError,match='현재 업데이터 버전이'):
         sshupdates.prepare_version_restore(connection,tmp_path/'incorrect-version')
 
 

@@ -136,3 +136,17 @@ Keep the documentation set small: `README.md`/`README.zh-CN.md` (users),
 `docs/{en,zh-CN}/` `lut-formats.md`, `changelog.md`, `notices.md` and
 `development.md`, and this file. Keep English and Simplified Chinese in sync. Don't add
 per-feature guides or research notes; record decisions in the changelog.
+
+## Korean fork
+
+This fork (`xoskd86/a7c2-tools-KR`) shows the desktop app, its dialogs and the
+worker/log messages in Korean, and adds `README.ko.md`. Only user-visible strings,
+font fallbacks, Korean documentation and packaging metadata for `README.ko.md`
+differ from upstream; camera bytes, protocols and safety checks are unchanged
+(upstream `v3.10`/`v3.11` natively supersedes the historical November 11
+driverless-`0336` workaround). Keep new user-visible strings in Korean, keep
+button names quoted in messages identical to the button labels, and update the
+matching test assertions with them.
+`.github/README.md` is the Korean README that GitHub shows on the repository
+home page. It is a copy of `README.ko.md` with relative links prefixed by `../`;
+update both together. The root `README.md` stays English to ease upstream merges.

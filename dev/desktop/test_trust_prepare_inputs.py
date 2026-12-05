@@ -18,18 +18,18 @@ def source_fixture(tmp_path):
 def test_empty_source_never_becomes_working_directory(tmp_path,source):
     target=tmp_path/'output'
     with patch.object(firmwaretrust,'signing_paths') as keys:
-        with pytest.raises(ValueError,match='请先选择更新器解包目录'):
+        with pytest.raises(ValueError,match='먼저 업데이터 언팩 폴더를 선택하세요'):
             firmwaretrust.prepare(dict(updater_root=source,workspace=str(target)),tmp_path)
     keys.assert_not_called()
     assert not target.exists()
 
 
 def test_non_directory_and_missing_source_files_are_explained(tmp_path):
-    with pytest.raises(ValueError,match='不存在'):firmwaretrust.validate_source(tmp_path/'absent')
+    with pytest.raises(ValueError,match='없거나'):firmwaretrust.validate_source(tmp_path/'absent')
     path=tmp_path/'file';path.write_text('fixture')
-    with pytest.raises(ValueError,match='不是文件夹'):firmwaretrust.validate_source(path)
+    with pytest.raises(ValueError,match='폴더가 아닙니다'):firmwaretrust.validate_source(path)
     source=tmp_path/'incomplete';source.mkdir()
-    with pytest.raises(ValueError,match='不是完整的 C2 更新器解包根目录') as error:
+    with pytest.raises(ValueError,match='완전한 C2 업데이터 언팩 루트 폴더가 아닙니다') as error:
         firmwaretrust.validate_source(source)
     assert all(name in str(error.value) for name in LIBRARIES)
 
@@ -38,7 +38,7 @@ def test_non_directory_and_missing_source_files_are_explained(tmp_path):
 def test_empty_output_stops_before_key_generation(tmp_path,output):
     source=source_fixture(tmp_path)
     with patch.object(firmwaretrust,'signing_paths') as keys:
-        with pytest.raises(ValueError,match='请选择新的输出目录'):
+        with pytest.raises(ValueError,match='새 출력 폴더를 선택하세요'):
             firmwaretrust.prepare(dict(updater_root=str(source),workspace=output),tmp_path)
     keys.assert_not_called()
 
@@ -47,7 +47,7 @@ def test_existing_output_is_preserved(tmp_path):
     source=source_fixture(tmp_path);target=tmp_path/'output';target.mkdir()
     (target/'evidence.txt').write_bytes(b'keep original evidence')
     with patch.object(firmwaretrust,'signing_paths') as keys:
-        with pytest.raises(ValueError,match='输出目录已存在'):
+        with pytest.raises(ValueError,match='출력 폴더가 이미 존재합니다'):
             firmwaretrust.prepare(dict(updater_root=str(source),workspace=str(target)),tmp_path)
     keys.assert_not_called()
     assert (target/'evidence.txt').read_bytes()==b'keep original evidence'

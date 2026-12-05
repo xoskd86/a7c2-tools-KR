@@ -21,7 +21,7 @@ def run():
         assert launch.call_args.args[0]=='firmware_factory_build'
         assert not hasattr(view,'factory_voice')
         try:worker.run('direct_factory_reset',{},None)
-        except ValueError as exc:assert '旧 USB' in str(exc)
+        except ValueError as exc:assert '이전 USB' in str(exc)
         else:raise AssertionError('Old recovery was not blocked')
         return dict(version=VERSION,USB_version_only=True,SSH_version_only=True,
             both_transports_offer_card_package=True,legacy_factory_recovery_blocked=True,

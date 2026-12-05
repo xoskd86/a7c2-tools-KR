@@ -27,7 +27,7 @@ def test_only_selected_setting_copies_can_take_the_selected_value(key,value):
     after=deepcopy(before);data=bytearray(after[0][key+1].data)
     data[0]=data[5]=value;after[0][key+1]=Prop(bytes(data),0xc0)
     core=modules()[1]
-    with pytest.raises(ValueError,match='額外設定變動'):
+    with pytest.raises(ValueError,match='추가 설정 변경|額外設定變動'):
         devicesettings.compare(before,after,{},core)
     changes=runtimebindings.setting_array_changes(before,after,{key:value})
     assert changes=={key+1:bytes(data)}

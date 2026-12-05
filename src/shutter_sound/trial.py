@@ -72,7 +72,7 @@ def factory(expected=None):
                     self.link=transport.RecoverySession(expected)
                     break
                 if time.monotonic()>=deadline:
-                    raise ValueError('未找到相机 USB 连接。请拔插 USB 并选择海量存储后重试；尚未进行服务认证或声音写入。')
+                    raise ValueError('카메라 USB 연결을 찾지 못했습니다. USB를 뽑았다 다시 꽂고 대용량 저장장치를 선택한 뒤 재시도하세요(서비스 인증 및 사운드 쓰기 미수행).')
                 time.sleep(.5)
             self.link.__enter__()
             self.identity = dict(self.link.identity)
@@ -185,9 +185,9 @@ def preflight(root, copy, zig=None, camera_factory=factory, *, expected=None, ad
             candidate.guard(values['appFw.so'], values['cpapp-b.bin'], installed=enabled)
             state['identity'] = camera.identity
             if adopt_only and not enabled:
-                raise ValueError('电子快门声尚未开启。请先点击“开启电子快门声”，完成断电重开后再试听；本次没有写入固件或注册试听。')
+                raise ValueError('전자 셔터음이 아직 켜져 있지 않습니다. 먼저 전자 셔터음 "켜기"를 실행하고 전원을 완전히 껐다 켠 뒤 미리 듣기를 시도하세요(펌웨어 쓰기·미리 듣기 미등록).')
             if adopt_only and not current:
-                raise ValueError('旧版快门声音尚未限制机械快门。请重新点击“开启电子快门声”更新后再试听；本次未注册声音。')
+                raise ValueError('구버전 셔터음에는 기계식 셔터 필터가 아직 적용되지 않았습니다. 전자 셔터음 "켜기"로 업데이트한 뒤 미리 듣기를 진행하세요(소리 미등록).')
             evidence=values
             if current:
                 # Adoption performs no firmware write; keep small exact

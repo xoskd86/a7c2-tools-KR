@@ -56,7 +56,7 @@ def test_usb_changes_only_two_version_bytes_and_remains_pending_card_update(tmp_
     (tmp_path/'job/request.private.json').write_text(json.dumps(dict(action='usb_restore_version',arguments=dict(workspace=result['workspace']))))
     summary=jobs.transaction_summaries(tmp_path/'job')['version-restore-summary-0.json']
     assert summary['version_after_hex']=='0002' and summary['phase']=='AWAITING_CARD_UPDATE'
-    assert '手动卡刷 2.01' in reloadguide.text(mode=result['mode'])
+    assert '수동으로 2.01 카드 업데이트' in reloadguide.text(mode=result['mode'])
 
 
 def test_already_200_is_read_back_without_rewriting(tmp_path):
@@ -65,7 +65,7 @@ def test_already_200_is_read_back_without_rewriting(tmp_path):
     assert result['version_write_bytes']==0 and result['phase']=='AWAITING_CARD_UPDATE'
 
 
-@pytest.mark.parametrize('failure,match',[('unknown','lost'),('readback','读回不一致')])
+@pytest.mark.parametrize('failure,match',[('unknown','lost'),('readback','리드백이 일치하지 않습니다')])
 def test_unknown_or_wrong_readback_stops_without_replay(tmp_path,failure,match):
     camera=Camera(failure=failure)
     with pytest.raises((TimeoutError,ValueError),match=match):execute(tmp_path,camera)
@@ -86,13 +86,13 @@ def test_malformed_or_changed_source_never_writes(tmp_path,version,failure):
 
 def test_unconfirmed_model_never_writes(tmp_path):
     camera=Camera();camera.identity_pending=True
-    with pytest.raises(ValueError,match='型号'):execute(tmp_path,camera)
+    with pytest.raises(ValueError,match='기종'):execute(tmp_path,camera)
     assert not camera.writes and not camera.reads
 
 
 def test_missing_normal_return_preserves_completed_readback_without_replay(tmp_path):
     camera=Camera()
-    with pytest.raises(ValueError,match='普通 USB'):execute(tmp_path,camera,normal=False)
+    with pytest.raises(ValueError,match='일반 USB'):execute(tmp_path,camera,normal=False)
     assert len(camera.writes)==1
     state=json.loads((tmp_path/'version/version-restore.private.json').read_text(encoding='utf-8'))
     assert state['version_after_hex']=='0002'
@@ -103,7 +103,7 @@ def test_missing_normal_return_preserves_completed_readback_without_replay(tmp_p
 def test_old_factory_entry_stops_before_camera_access(tmp_path,action):
     (tmp_path/'direct.private.json').write_text(json.dumps(dict(mode='factory_reset',phase='LOADED')))
     with patch.object(devicesession,'Camera',side_effect=AssertionError('No USB')):
-        with pytest.raises(ValueError,match='旧 USB|Unknown desktop action'):
+        with pytest.raises(ValueError,match='이전 USB|Unknown desktop action'):
             worker.run(action,dict(workspace=str(tmp_path)),tmp_path/'job')
 
 
@@ -127,5 +127,5 @@ def test_recovery_ui_ignores_old_loaded_record_and_exposes_both_transports(tmp_p
         view.recovery_transport.select('ssh')
         assert view.recovery_usb_panel.isHidden() and not view.recovery_ssh_panel.isHidden()
         assert view.findChild(W.QPushButton,'action_firmware_factory_build') is not None
-        assert not any('继续完成一键恢复' in b.text() for b in view.buttons)
+        assert not any('원클릭 복구 계속' in b.text() for b in view.buttons)
     finally:view.close()
